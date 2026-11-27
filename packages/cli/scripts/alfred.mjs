@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { completion, memoryCommands, harnessCommands } from "./completion.mjs";
 
-const memoryCommands = new Set(["init", "provision", "list", "validate-policy", "keys", "key", "migrate", "serve", "adapters", "dashboard"]);
-const harnessCommands = new Set(["runtime", "skills", "profiles"]);
 function version() {
   for (const relative of ["../../../package.json", "../package.json"]) {
     try { return JSON.parse(readFileSync(new URL(relative, import.meta.url), "utf8")).version; } catch {}
@@ -13,7 +11,7 @@ function version() {
   return "unknown";
 }
 function usage() {
-  process.stdout.write(`Alfred — Workspace, Memory and Agent Harness\n\nUsage: alfred <capability> <command> [options]\n\n  workspace  Projects, conversations and tools (alfred-workspace)\n  memory     Independent persistence and local APIs (alfred-memory)\n  harness    Agent, skill and runtime operations (alfred-agent-harness)\n  setup      Choose capabilities and review product updates\n  update     Update the Alfred CLI installed by Homebrew\n  version    Print the Alfred product version\n\nExamples:\n  alfred setup --components=workspace,memory,harness\n  alfred workspace serve\n  alfred memory init --profile=coding\n  alfred memory serve --bind 127.0.0.1\n  alfred harness skills list\n\nCapabilities run independently. Connections between them require explicit configuration.\nLegacy init, serve, list, key, runtime, skills and profiles commands remain aliases.\n`);
+  process.stdout.write(`Alfred — Workspace, Memory and Agent Harness\n\nUsage: alfred <capability> <command> [options]\n\n  workspace  Projects, conversations and tools (alfred-workspace)\n  memory     Independent persistence and local APIs (alfred-memory)\n  harness    Agent, skill and runtime operations (alfred-agent-harness)\n  setup      Choose capabilities and review product updates\n  update     Update the Alfred CLI installed by Homebrew\n  version    Print the Alfred product version\n  completion Generate or install shell completions (see alfred completion --help)\n\nExamples:\n  alfred setup --components=workspace,memory,harness\n  alfred workspace serve\n  alfred memory init --profile=coding\n  alfred memory serve --bind 127.0.0.1\n  alfred harness skills list\n\nCapabilities run independently. Connections between them require explicit configuration.\nLegacy init, serve, list, key, runtime, skills and profiles commands remain aliases.\n`);
 }
 function update(args, env) {
   if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
@@ -35,6 +33,7 @@ export async function run(args = [], env = process.env) {
   const [command, ...rest] = args;
   if (!command || command === "--help" || command === "-h" || command === "help") { usage(); return 0; }
   try {
+    if (command === "completion") return completion(rest, env);
     if (command === "version" || command === "--version") { process.stdout.write(`alfred ${version()}\n`); return 0; }
     if (command === "update") return update(rest, env);
     if (command === "workspace") return await (await import("../../workspace/scripts/cli.mjs")).run(rest, env);
