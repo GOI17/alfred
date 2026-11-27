@@ -100,6 +100,13 @@ test('message index has all messages, focus previews and a measured context ring
       Math.abs(node.getBoundingClientRect().top - node.closest('.messages')!.getBoundingClientRect().top - 24)
     )).toBeLessThan(2)
     await expect(rail.getByRole('button').nth(2)).toHaveAttribute('aria-current', 'location')
+    const latest = rail.getByRole('button').last()
+    await latest.click()
+    await expect(latest).toHaveAttribute('aria-current', 'location')
+    await expect.poll(() => page.locator('.messages').evaluate(node =>
+      node.scrollHeight - node.clientHeight - node.scrollTop
+    )).toBeLessThan(2)
+    await expect(page.locator('[data-follow-latest]')).toHaveCount(0)
   }
   const more = page.getByRole('button', { name: 'More message controls' })
   if (await more.isVisible()) await more.click()

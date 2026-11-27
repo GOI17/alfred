@@ -3,11 +3,14 @@ import { createPortal, flushSync } from 'react-dom'
 import type { Conversation } from '../../shared/contracts'
 import { useUI } from './ui-preferences'
 
-type Props = { messages: Conversation['messages']; scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; onNavigate: () => void }
-export const MessageNavigation = memo(function MessageNavigation({ messages, scroller, content, onNavigate }: Props) {
+type Props = { messages: Conversation['messages']; scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; onNavigate: () => void; onLatest: () => void }
+const selector = '.message-slot[data-role="user"], .message-slot[data-role="assistant"]'
+export const MessageNavigation = memo(function MessageNavigation({ messages, scroller, content, onNavigate, onLatest }: Props) {
   const { t } = useUI()
   const tooltipId = useId()
   const entries = messages.filter((message) => message.role === 'user' || message.role === 'assistant')
+  // Refresh the DOM snapshot on replacement/reorder, but not on streaming text updates.
+  const historyKey = JSON.stringify(entries.map(message => message.id))
   const [active, setActive] = useState(-1)
   const [preview, setPreview] = useState<{ label: string; left: number; top: number; index: number } | null>(null)
   const rail = useRef<HTMLElement>(null)
@@ -22,8 +25,8 @@ export const MessageNavigation = memo(function MessageNavigation({ messages, scr
     destination.current = null
   }
   useEffect(() => () => clearDestination(), [])
-  const selector = '.message-slot[data-role="user"], .message-slot[data-role="assistant"]'
-  useLayoutEffect(() => {
+  // Measure after the chat has restored its reading position in layout effects.
+  useEffect(() => {
     const viewport = scroller.current, body = content.current
     if (!viewport || !body) return
     let frame = 0
@@ -31,15 +34,13 @@ export const MessageNavigation = memo(function MessageNavigation({ messages, scr
     const update = () => {
       frame = 0
       // Lazy bodies above the destination may resize after the initial jump.
-      // Keep the requested anchor until the user takes over scrolling.
       const target = destination.current?.node
-      if (target?.isConnected) {
+      if (target && body.contains(target)) {
         const delta = target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 24
         if (Math.abs(delta) > 1) viewport.scrollTop += delta
       }
       const top = viewport.getBoundingClientRect().top + 32
       let index = nodes.length ? 0 : -1
-      // Messages are vertically ordered; avoid measuring the whole history on scroll.
       let low = 0, high = nodes.length - 1
       while (low <= high) {
         const middle = (low + high) >>> 1
@@ -48,6 +49,15 @@ export const MessageNavigation = memo(function MessageNavigation({ messages, scr
       }
       if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 2) index = nodes.length - 1
       setActive(index)
+      // The rail scrolls independently. Reveal the current marker without scrolling
+      // the chat or moving keyboard focus (scrollIntoView can move ancestors).
+      const nav = rail.current, marker = nav?.children[index]
+      if (nav && marker && nav.clientHeight && nav.scrollHeight > nav.clientHeight) {
+        const start = nav.getBoundingClientRect().top + nav.clientTop
+        const rect = marker.getBoundingClientRect()
+        if (rect.top < start) nav.scrollTop += rect.top - start
+        else if (rect.bottom > start + nav.clientHeight) nav.scrollTop += rect.bottom - start - nav.clientHeight
+      }
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
     viewport.addEventListener('scroll', schedule, { passive: true })
@@ -55,16 +65,17 @@ export const MessageNavigation = memo(function MessageNavigation({ messages, scr
     const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'chat-follow-latest'] as const
     for (const input of inputs) viewport.addEventListener(input, release, { passive: true })
     const observer = new ResizeObserver(schedule)
-    observer.observe(viewport); observer.observe(body); schedule()
+    observer.observe(viewport); observer.observe(body)
+    if (rail.current) observer.observe(rail.current)
+    update()
     return () => {
       viewport.removeEventListener('scroll', schedule)
       for (const input of inputs) viewport.removeEventListener(input, release)
       observer.disconnect(); cancelAnimationFrame(frame)
     }
-  }, [messages.length, scroller, content])
+  }, [historyKey, scroller, content])
   useLayoutEffect(() => {
     const dismiss = () => setPreview(null)
-    // Scrolling message content does not move the fixed navigation rail.
     const dismissOnScroll = (event: Event) => {
       if (event.target instanceof Node && event.target.contains(rail.current)) dismiss()
     }
@@ -96,16 +107,17 @@ export const MessageNavigation = memo(function MessageNavigation({ messages, scr
           onClick={() => {
             const viewport = scroller.current, target = content.current?.querySelectorAll<HTMLElement>(selector)[index]
             if (!viewport || !target) return
+            if (index === entries.length - 1) { setPreview(null); onLatest(); return }
+            viewport.dispatchEvent(new Event('chat-follow-latest')) // Release any saved reading anchor before jumping.
+            onNavigate()
             flushSync(() => target.dispatchEvent(new Event('reveal-message')))
-            clearDestination()
             const tabIndex = target.getAttribute('tabindex')
             target.tabIndex = -1
             target.dataset.navigationTarget = 'true'
-            onNavigate()
             viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 24
             target.focus({ preventScroll: true })
             destination.current = { node: target, tabIndex, timer: window.setTimeout(clearDestination, 2400) }
-            setActive(index); setPreview(null)
+            setPreview(null)
           }}><span aria-hidden="true" /></button>
       })}
     </nav>

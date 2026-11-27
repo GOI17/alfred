@@ -140,7 +140,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
   const canSend = !sending && !reading && !queueAction && (!!text.trim() || !!attachments.length)
   useEffect(() => { try { sessionStorage.setItem(`alfred.draft.${conversation.id}`, text) } catch { /* Storage may be unavailable. */ } }, [conversation.id, text])
   function scrollToLatest() { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight }
-  function resumeFollowing() {
+  const resumeFollowing = useCallback(() => {
     const element = scroller.current
     if (!element) return
     element.dispatchEvent(new Event('chat-follow-latest'))
@@ -149,7 +149,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
     scrollToLatest()
     // The invoking button disappears; keep keyboard focus in the history.
     element.focus({ preventScroll: true })
-  }
+  }, [follow])
   useLayoutEffect(() => { if (follow.current) scrollToLatest() }, [conversation.messages, agent?.approval, agent?.status, queue, text, attachments, sending, error])
   useLayoutEffect(() => {
     const element = scroller.current, content = messageContent.current
@@ -251,7 +251,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         setText(current => `${current}${current.trim() ? '\n\n' : ''}${quote}\n\n`)
         composer.current?.querySelector('textarea')?.focus({ preventScroll: true })
       }} />
-      <MessageNavigation messages={conversation.messages} scroller={scroller} content={messageContent} onNavigate={stopFollowing} />
+      <MessageNavigation messages={conversation.messages} scroller={scroller} content={messageContent} onNavigate={stopFollowing} onLatest={resumeFollowing} />
     </div>
     <div className="composer-wrap">
       <ChatRuntimeState agent={agent} request={request} />
