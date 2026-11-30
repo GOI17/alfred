@@ -11,58 +11,137 @@ on:
       - "scripts/*workspace*"
       - ".github/workflows/workspace.yml"
   pull_request:
-    paths:
-      - "packages/workspace/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - "scripts/*workspace*"
-      - ".github/workflows/workspace.yml"
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: workspace-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  workspace:
+  verify:
+    name: Workspace typecheck, build and package
     runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      ORCA_BACKGROUND_LAUNCH: "1"
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v6
+      - &checkout
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - &pnpm
+        uses: pnpm/action-setup@v4
         with:
           version: "10.0.0"
           run_install: false
-      - uses: actions/setup-node@v6
+      - &node
+        uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - name: Install exactly the monorepo lock in the isolated CI checkout
+          cache: pnpm
+      - &install
+        name: Install locked dependencies without lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Prepare only the reviewed PTY helper and verify a real terminal
+      - &fixture
+        name: Create isolated fixture home
+        run: mkdir -p "$RUNNER_TEMP/workspace-home"
+      - name: Prepare and verify a real PTY
+        env: &fixture-env
+          HOME: ${{ runner.temp }}/workspace-home
+          NODE_OPTIONS: --import=file://${{ github.workspace }}/scripts/workspace-test-network-guard.mjs
+          ALFRED_TEST_NETWORK_DENIED: ${{ runner.temp }}/workspace-denied-network.log
+          ORCA_BACKGROUND_LAUNCH: "1"
         run: |
           node packages/workspace/scripts/prepare-pty.mjs
-          mkdir -p "$RUNNER_TEMP/workspace-pty-home"
-          HOME="$RUNNER_TEMP/workspace-pty-home" node scripts/verify-workspace-native.mjs "$GITHUB_WORKSPACE/packages/workspace/node_modules"
-      - name: Explicitly stage test browsers
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/workspace-browsers
-        run: pnpm --filter @alfred-labs/workspace exec playwright install chromium webkit
-      - name: Check, build and test Workspace in fixtures without provider access
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/workspace-browsers
+          node scripts/verify-workspace-native.mjs "$GITHUB_WORKSPACE/packages/workspace/node_modules"
+      - name: Check types
+        env: *fixture-env
+        run: pnpm --filter @alfred-labs/workspace tc
+      - name: Build Workspace
+        env: *fixture-env
+        run: pnpm --filter @alfred-labs/workspace build
+      - name: Run unit and CLI tests
+        env: *fixture-env
+        run: pnpm --filter @alfred-labs/workspace test
+      - name: Verify the isolated package
+        env: *fixture-env
+        run: pnpm --filter @alfred-labs/workspace test:package
+      - &network
+        name: Check for denied network access
+        if: always()
+        run: test ! -e "$RUNNER_TEMP/workspace-denied-network.log"
+
+  browser:
+    name: Workspace browser (${{ matrix.suite }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: compiled
+            os: macos-15
+          - suite: fixtures
+            os: ubuntu-24.04
+          - suite: chat
+            os: macos-15
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - name: Stage browser and system dependencies
         run: |
-          mkdir -p "$RUNNER_TEMP/workspace-home"
-          export HOME="$RUNNER_TEMP/workspace-home"
-          export NODE_OPTIONS="--import=file://$GITHUB_WORKSPACE/scripts/workspace-test-network-guard.mjs"
-          export ALFRED_TEST_NETWORK_DENIED="$RUNNER_TEMP/workspace-denied-network.log"
-          pnpm --filter @alfred-labs/workspace tc
-          pnpm --filter @alfred-labs/workspace build
-          pnpm --filter @alfred-labs/workspace test
-          pnpm --filter @alfred-labs/workspace test:package
-          pnpm --filter @alfred-labs/workspace exec playwright test
-          pnpm --filter @alfred-labs/workspace test:ui workspace-search.spec.ts
-          pnpm --filter @alfred-labs/workspace test:chat
-          test ! -e "$ALFRED_TEST_NETWORK_DENIED"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/workspace-browsers" >> "$GITHUB_ENV"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/workspace-browsers"
+          case "${{ matrix.suite }}" in
+            chat) pnpm --filter @alfred-labs/workspace exec playwright install chromium webkit ;;
+            fixtures) pnpm --filter @alfred-labs/workspace exec playwright install --with-deps chromium ;;
+            compiled) pnpm --filter @alfred-labs/workspace exec playwright install chromium ;;
+          esac
+      - *fixture
+      - name: Prepare and verify a real PTY
+        if: matrix.suite != 'fixtures'
+        env: *fixture-env
+        run: |
+          node packages/workspace/scripts/prepare-pty.mjs
+          node scripts/verify-workspace-native.mjs "$GITHUB_WORKSPACE/packages/workspace/node_modules"
+      - name: Build the app for compiled-server tests
+        if: matrix.suite == 'compiled'
+        env: *fixture-env
+        run: pnpm --filter @alfred-labs/workspace build
+      - name: Run the suite against its matching server
+        env: *fixture-env
+        run: |
+          export PLAYWRIGHT_HTML_OPEN=never
+          case "${{ matrix.suite }}" in
+            compiled) pnpm --filter @alfred-labs/workspace exec playwright test --reporter=list,html ;;
+            fixtures) pnpm --filter @alfred-labs/workspace test:ui workspace-search.spec.ts --reporter=list,html ;;
+            chat) pnpm --filter @alfred-labs/workspace test:chat ;;
+          esac
+      - *network
+      - name: Retain Playwright reports and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-browser-${{ matrix.suite }}-diagnostics
+          path: |
+            packages/workspace/playwright-report/
+            packages/workspace/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  required:
+    name: Workspace preflight
+    if: always()
+    needs: [verify, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Workspace suite to pass
+        env:
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "Typecheck/build/package: $VERIFY; browser: $BROWSER"
+          test "$VERIFY" = success && test "$BROWSER" = success

@@ -20,6 +20,11 @@ function atomic(path, bytes, mode = 0o644) {
 }
 
 const directory = resolve(process.argv[2] ?? "");
+const workspaceBrowser = process.argv.includes("--workspace-browser");
+if (workspaceBrowser) {
+  assert.ok(!process.argv.includes("--archive-only"), "Browser smoke requires running the runtime");
+  assert.ok(process.env.PLAYWRIGHT_BROWSERS_PATH, "Stage Chromium and set PLAYWRIGHT_BROWSERS_PATH before running the browser smoke");
+}
 const names = readdirSync(directory).filter((name) => /^alfred-\d+\.\d+\.\d+-runtime\.tar\.gz$/.test(name));
 assert.equal(names.length, 1, "Expected exactly one runtime archive");
 const archive = readFileSync(join(directory, names[0]));
@@ -249,10 +254,56 @@ finally:
           const script = await fetch(new URL(asset, running.address), { signal: AbortSignal.timeout(5000) });
           assert.equal(script.status, 200); assert.ok((await script.text()).length > 1000);
           assert.equal((await fetch(running.address + '/api/state')).status, 401);
+          if (${workspaceBrowser}) {
+            // Resolve the browser driver only from the extracted production runtime.
+            const { chromium } = await import(pathToFileURL(${JSON.stringify(join(runtime, 'node_modules/playwright/index.mjs'))}));
+            const browser = await chromium.launch({ timeout: 10000 });
+            try {
+              const context = await browser.newContext({ serviceWorkers: 'block' });
+              const origin = new URL(running.address).origin;
+              const errors = [];
+              await context.route('**/*', route => {
+                if (new URL(route.request().url()).origin === origin) return route.continue();
+                errors.push('Unexpected browser request to ' + new URL(route.request().url()).origin);
+                return route.abort();
+              });
+              await context.routeWebSocket('**/*', socket => {
+                if (new URL(socket.url()).host === new URL(origin).host) socket.connectToServer();
+                else {
+                  errors.push('Unexpected external browser WebSocket');
+                  return socket.close();
+                }
+              });
+              await context.addInitScript(() => {
+                localStorage.setItem('alfred.language', 'en');
+                localStorage.setItem('alfred.notifications.prompted', 'true');
+              });
+              const page = await context.newPage();
+              page.on('pageerror', error => errors.push(error.message));
+              let waitingForLogin = true;
+              page.on('console', message => {
+                if (message.type() !== 'error') return;
+                // The initial session probe is deliberately unauthenticated.
+                if (waitingForLogin && message.location().url === origin + '/api/state' && /\\b401\\b/.test(message.text())) return;
+                errors.push(message.text());
+              });
+              try {
+                await page.goto(origin, { timeout: 5000 });
+                await page.getByLabel('Connection code').fill('packaged-workspace-fixture', { timeout: 5000 });
+                waitingForLogin = false;
+                await page.getByRole('button', { name: 'Enter my workspace' }).click({ timeout: 5000 });
+                await page.getByRole('heading', { name: 'A place for your ideas.', exact: true }).waitFor({ timeout: 5000 });
+                assert.equal((await page.request.get('/api/state', { timeout: 5000 })).status(), 200);
+              } finally {
+                assert.deepEqual(errors, [], 'Packaged Workspace emitted browser errors');
+              }
+              console.log('Packaged Workspace mounted and authenticated in Chromium');
+            } finally { await browser.close(); }
+          }
           await verifyWorkspaceNative(${JSON.stringify(join(runtime, 'node_modules'))}, process.env);
           console.log('Packaged Workspace web, assets and native PTY verified without Memory or Agent Harness');
         } finally { await running.stop(); }
-      `], workspace, { ORCA_BACKGROUND_LAUNCH: '1' }));
+      `], workspace, { ORCA_BACKGROUND_LAUNCH: '1', ...(workspaceBrowser && { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }) }));
     });
     withoutPackages(['workspace', 'memory-server', 'agent-harness'], () => {
       assert.equal(run([cli, 'version']).trim(), `alfred ${checked.manifest.version}`);
@@ -370,7 +421,7 @@ finally:
     const stopped = await Promise.race([serviceClosed, delay(5000).then(() => null)]);
     assert.equal(stopped?.code, 0, "Packaged HTTP server did not shut down cleanly");
     service = null;
-    process.stdout.write(`${JSON.stringify({ status: "pass", verification: "anonymous-local-http,archive-integrity,relocated-wrapper,CLI,managed-runtime-project-isolation,native-Go-setup-PTY-cancel,guided-setup-preview,packaged-reviewed-harness-activation,legacy-project-update,SQLite,MCP-stdio-CRUD,live-HTTP,dependencies,coding-previews,independent-capabilities,Workspace-web-assets,native-Workspace-PTY", version: checked.manifest.version, sha256: sha256(archive), public_github_install: "pending-publication-approval", external_network_attempts: 0, provider_calls: 0 })}\n`);
+    process.stdout.write(`${JSON.stringify({ status: "pass", verification: "anonymous-local-http,archive-integrity,relocated-wrapper,CLI,managed-runtime-project-isolation,native-Go-setup-PTY-cancel,guided-setup-preview,packaged-reviewed-harness-activation,legacy-project-update,SQLite,MCP-stdio-CRUD,live-HTTP,dependencies,coding-previews,independent-capabilities,Workspace-web-assets,native-Workspace-PTY" + (workspaceBrowser ? ",Workspace-Chromium" : ""), version: checked.manifest.version, sha256: sha256(archive), workspace_browser: workspaceBrowser ? "pass" : "not-requested", public_github_install: "pending-publication-approval", external_network_attempts: 0, provider_calls: 0 })}\n`);
   } finally {
     if (service) { service.kill("SIGKILL"); await serviceClosed; }
     await new Promise((done) => server.close(done));
