@@ -5,6 +5,8 @@ export type TunnelStatus = {
   state: 'disabled' | 'stopped' | 'connecting' | 'connected' | 'stopping' | 'error'
   url?: string
   error?: string
+  mode?: 'managed'
+  needsInvitation?: boolean
 }
 export function useTunnelStatus(enabled = true) {
   const [tunnel, setTunnel] = useState<TunnelStatus>()

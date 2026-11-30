@@ -1,4 +1,14 @@
-# Acceso remoto con Cloudflare Tunnel
+# Acceso remoto avanzado con Cloudflare Tunnel
+
+En el piloto administrado, abre **Conectar teléfono**, introduce tu invitación y
+pulsa **Activar acceso remoto**. Alfred conserva la dirección asignada y prepara
+el conector automáticamente. No necesitas configurar Cloudflare ni tener una
+cuenta. Después de reiniciar Workspace, vuelve a activar el acceso para usar la
+misma dirección. En el piloto, usa el QR del equipo para iniciar sesión en el
+móvil; el código local de la CLI no funciona en el enlace público.
+
+Esta guía describe la alternativa **manual**, que tiene prioridad si está
+configurada. Solo esa alternativa requiere los pasos siguientes.
 
 Alfred puede iniciar y detener un túnel nombrado mediante el ejecutable local `cloudflared`. No inicia el túnel al arrancar ni abre puertos del router. El servidor local ya debe estar ejecutándose.
 

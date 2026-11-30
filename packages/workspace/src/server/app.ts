@@ -12,6 +12,7 @@ import type { HarnessEnvironment } from './harness-discovery.js'
 import { viewerDirectory, viewerFile } from './file-viewer.js'
 import { externalFileRoutes } from './external-file-routes.js'
 import Fastify from 'fastify'
+import { ManagedRemote } from './managed-remote.js'
 import { cloudflareRoutes, type TunnelConfig } from './cloudflare.js'
 import websocket from '@fastify/websocket'
 import staticFiles from '@fastify/static'
@@ -44,6 +45,7 @@ export async function createApp(options: {
   token?: string
   persistSessions?: boolean
   tunnel?: TunnelConfig
+  managedRemote?: boolean
   dev?: boolean
   tls?: { key: Buffer; cert: Buffer }
   model?: LanguageModel
@@ -62,8 +64,11 @@ export async function createApp(options: {
     ...(options.tls ? { https: options.tls } : {}),
   })
   await app.register(websocket, { options: { maxPayload: 250_000 } })
-  const auth = await authentication(app, options.token, options.tunnel?.origin,
-    options.persistSessions ? join(options.directory, 'browser-sessions.json') : undefined)
+  const managed = !options.tunnel && options.managedRemote ? new ManagedRemote(options.directory) : undefined
+  const savedOrigin = (await managed?.persisted())?.origin
+  let getPublicOrigin = () => options.tunnel?.origin
+  const auth = await authentication(app, options.token, () => getPublicOrigin(),
+    options.persistSessions ? join(options.directory, 'browser-sessions.json') : undefined, Boolean(managed))
   transcriptionRoutes(app, () => {
     const provider = service.store.get().providers.find(item => item.id === 'openai')
     return provider ? service.vault.decrypt(provider.encryptedKey) : process.env.OPENAI_API_KEY
@@ -73,7 +78,7 @@ export async function createApp(options: {
   app.get('/api/runtime', async () => service.adapter.describe())
   await notificationRoutes(app, service)
   pwaRoutes(app)
-  cloudflareRoutes(app, options.tunnel)
+  getPublicOrigin = cloudflareRoutes(app, options.tunnel, managed, savedOrigin)
   chatgptRoutes(app, service)
   copilotRoutes(app, service)
   gitActionRoutes(app, service)
@@ -151,7 +156,7 @@ export async function createApp(options: {
     reply.hijack()
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-store',
+      'Cache-Control': 'no-store, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     })

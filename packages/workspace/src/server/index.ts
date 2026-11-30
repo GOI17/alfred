@@ -4,6 +4,7 @@ import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createApp } from './app.js'
+import { supportsManagedRemote } from './managed-remote.js'
 import { tunnelConfig } from './cloudflare.js'
 import { workspacePackageRoot } from './package-paths.js'
 
@@ -75,6 +76,7 @@ export async function startWorkspace(options: WorkspaceOptions = {}) {
     token,
     persistSessions: true,
     tunnel,
+    managedRemote: supportsManagedRemote && host === '127.0.0.1' && port === 4310 && !tls && !args.includes('--dev'),
     dev: args.includes('--dev'),
     tls,
   })

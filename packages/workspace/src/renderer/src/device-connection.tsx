@@ -167,7 +167,11 @@ export function Login({ connected }: { connected: () => Promise<void> }) {
 }
 export function PhoneDialog({ onClose }: { onClose: () => void }) {
   const { t } = useUI()
-  const { tunnel, setTunnel, error, setError } = useTunnelStatus()
+  const { tunnel, setTunnel, error } = useTunnelStatus()
+  const [actionError, setActionError] = useState('')
+  const [invitation, setInvitation] = useState('')
+  const managed = tunnel?.mode === 'managed'
+  const needsInvitation = managed && tunnel?.needsInvitation
   const [busy, setBusy] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const [pairing, setPairing] = useState<{ url: string; expiresAt: number }>()
@@ -190,19 +194,31 @@ export function PhoneDialog({ onClose }: { onClose: () => void }) {
   }, [tunnel?.state, generation])
   async function change(connect: boolean) {
     setBusy(true)
-    setError('')
+    setActionError('')
     try {
-      setTunnel(await api<TunnelStatus>('/connection/tunnel', connect ? { confirmed: true } : undefined, connect ? 'POST' : 'DELETE'))
-    } catch (error) { setError(errorMessage(error)) }
+      setTunnel(await api<TunnelStatus>('/connection/tunnel', connect
+        ? { confirmed: true, ...(needsInvitation ? { invitation: invitation.trim() } : {}) }
+        : undefined, connect ? 'POST' : 'DELETE'))
+      setConfirmed(false)
+      setInvitation('')
+    } catch (error) { setActionError(errorMessage(error)) }
     finally { setBusy(false) }
   }
-  const labels = { disabled: 'Not configured', stopped: 'Disconnected', connecting: 'Connecting…', connected: 'Connected', stopping: 'Disconnecting…', error: 'Error' }
+  const labels = {
+    disabled: t('Unavailable', 'No disponible'),
+    stopped: t('Disconnected', 'Desconectado'),
+    connecting: t('Connecting…', 'Conectando…'),
+    connected: t('Connected', 'Conectado'),
+    stopping: t('Disconnecting…', 'Desconectando…'),
+    error: t('Connection error', 'Error de conexión'),
+  }
+  const canActivate = tunnel?.state === 'stopped' || tunnel?.state === 'error'
   return (
-    <Dialog open onClose={onClose} title="Your workspace on your phone"
-      description="HTTPS access from any network through Cloudflare Tunnel.">
-      <p role="status">{tunnel ? labels[tunnel.state] : 'Checking connection…'}</p>
+    <Dialog open onClose={onClose} title={t('Your workspace on your phone', 'Tu workspace en el móvil')}
+      description={t('Access your workspace securely from another network.', 'Accede a tu workspace de forma segura desde otra red.')}>
+      <p role="status">{tunnel ? labels[tunnel.state] : t('Checking connection…', 'Comprobando la conexión…')}</p>
       {tunnel?.state === 'disabled' ? (
-        <p>Install cloudflared and configure ALFRED_PUBLIC_ORIGIN, ALFRED_CLOUDFLARE_TUNNEL, and ALFRED_CLOUDFLARE_CONFIG on the server. See the Cloudflare guide in docs.</p>
+        <p>{t('Remote access is not available with this Workspace configuration. See the documentation for advanced setup.', 'El acceso remoto no está disponible con esta configuración de Workspace. Consulta la documentación para la configuración avanzada.')}</p>
       ) : tunnel && (
         <>
           {tunnel.url && <p><a className="text-link" href={tunnel.url} target="_blank" rel="noreferrer">{tunnel.url}</a></p>}
@@ -219,27 +235,37 @@ export function PhoneDialog({ onClose }: { onClose: () => void }) {
               <Button variant="secondary" onClick={() => setGeneration((value) => value + 1)}>Generate new QR</Button>
             </section>
           )}
-          <p className="field-note">The computer must remain on. Sign in on your phone with the Alfred code. Closing this dialog does not disconnect the tunnel.</p>
-          {['stopped', 'error'].includes(tunnel.state) && (
-            <label style={{ gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'start', gap: '10px', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(event) => setConfirmed(event.target.checked)}
-                style={{ width: '20px', height: '20px', margin: '2px 0 0', accentColor: 'var(--primary)' }}
-              />
-              <span>I authorize publishing Alfred through Cloudflare. Traffic passes through Cloudflare; access still requires authentication.</span>
+          <p className="field-note">{t('Keep this computer on and connected. Closing this dialog does not disconnect remote access.', 'Mantén esta computadora encendida y conectada. Cerrar este diálogo no desconecta el acceso remoto.')}</p>
+          {canActivate && needsInvitation && (
+            <label>
+              {t('Pilot invitation', 'Invitación al piloto')}
+              <Input type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={100}
+                value={invitation} onChange={event => setInvitation(event.target.value)} />
+              <span className="field-note">{t('Only required on first activation.', 'Solo se requiere en la primera activación.')}</span>
             </label>
           )}
+          {canActivate && (
+            <>
+              <label style={{ gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'start', gap: '10px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}
+                  style={{ width: '20px', height: '20px', margin: '2px 0 0', accentColor: 'var(--primary)' }} />
+                <span>{t('I authorize access over the internet. Access still requires authentication.', 'Autorizo el acceso desde Internet. Alfred seguirá exigiendo autenticación.')}</span>
+              </label>
+              <details className="field-note"><summary>{t('Connection privacy', 'Privacidad de la conexión')}</summary>
+                {t('Cloudflare transports the connection and terminates public HTTPS. Alfred still requires device authentication.', 'Cloudflare transporta la conexión y termina el HTTPS público. Alfred sigue exigiendo autenticar cada dispositivo.')}
+              </details>
+            </>
+          )}
           <div className="dialog-actions">
-            {['stopped', 'error'].includes(tunnel.state) && <Button confirmOnFocus disabled={busy || !confirmed || !['stopped', 'error'].includes(tunnel.state)} onClick={() => void change(true)}>Connect phone</Button>}
-            <Button confirmOnFocus variant="secondary" disabled={busy || ['stopped', 'stopping'].includes(tunnel.state)} onClick={() => void change(false)}>Disconnect</Button>
+            {canActivate && <Button confirmOnFocus disabled={busy || !confirmed || (needsInvitation && !/^[A-Za-z0-9_-]{43}$/.test(invitation.trim()))}
+              onClick={() => void change(true)}>{t('Enable remote access', 'Activar acceso remoto')}</Button>}
+            <Button confirmOnFocus variant="secondary" disabled={busy || ['stopped', 'stopping'].includes(tunnel.state)}
+              onClick={() => void change(false)}>{t('Disconnect', 'Desconectar')}</Button>
           </div>
-          <p className="field-note">If the connection fails, disconnect before trying again. Disconnecting from your phone will end remote access.</p>
         </>
       )}
-      {(error || tunnel?.error) && <p className="error-text" role="alert">{error || tunnel?.error}</p>}
-      <div className="dialog-actions"><Button cancelAction onClick={onClose}>Close</Button></div>
+      {(actionError || error || tunnel?.error) && <p className="error-text" role="alert">{actionError || error || tunnel?.error}</p>}
+      <div className="dialog-actions"><Button cancelAction onClick={onClose}>{t('Close', 'Cerrar')}</Button></div>
     </Dialog>
   )
 }
