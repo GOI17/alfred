@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { GitBranch, ChevronDown, Check, Plus, X } from 'lucide-react'
+import { GitBranch, ChevronDown, Check, Plus, X } from './components/ui/icon'
 import type { Project, PublicState, Worktree } from '../../shared/contracts'
 import { Button } from './components/ui/button'
 import { WorkspaceAgentSummary } from './workspace-agent-summary'

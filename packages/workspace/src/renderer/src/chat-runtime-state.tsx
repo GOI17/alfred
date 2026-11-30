@@ -36,13 +36,13 @@ export function ChatRuntimeState({ agent, request }: { agent?: AgentState; reque
   if (request?.phase === 'uncertain') {
     message = t('The operation could not be confirmed. It will not be retried. Review the conversation and actual changes before reloading or sending again. Your draft and partial results are preserved.', 'No se pudo confirmar la operación. No se reintentará. Revisa la conversación y los cambios reales antes de recargar o volver a enviar. Se conservan el borrador y los resultados parciales.')
   } else if (request?.operation === 'stop' && request.phase === 'pending') {
-    message = t('Stop requested. Waiting for the runtime; previous effects are not undone.', 'Detención solicitada. Esperando al runtime; no se revierten los efectos anteriores.')
+    message = t('Stop requested. Waiting for the agent; previous effects are not undone.', 'Detención solicitada. Esperando al agente; no se revierten los efectos anteriores.')
   } else if (agent?.status === 'error') {
-    message = t('Runtime error. Review partial results and changes before continuing. Nothing will be resent automatically.', 'Error del runtime. Revisa los resultados parciales y los cambios antes de continuar. No se reenviará nada automáticamente.')
+    message = t('The agent encountered an error. Review partial results and changes before continuing. Nothing will be resent automatically.', 'El agente encontró un error. Revisa los resultados parciales y los cambios antes de continuar. No se reenviará nada automáticamente.')
   } else if (agent?.status === 'waiting') {
-    message = agent.approval ? t('Waiting for approval.', 'Esperando aprobación.') : t('Runtime waiting.', 'Runtime en espera.')
+    message = agent.approval ? t('Waiting for approval.', 'Esperando aprobación.') : t('The agent is waiting.', 'El agente está en espera.')
   } else if (agent?.status === 'running') {
-    message = t('Runtime is working…', 'El runtime está trabajando…')
+    message = t('The agent is working…', 'El agente está trabajando…')
   } else if (request?.operation === 'stop' && request.phase === 'confirmed') {
     message = t('Stop confirmed by the server; queue paused. Previous effects are not undone.', 'Detención confirmada por el servidor; cola pausada. No se revierten los efectos anteriores.')
   } else if (request?.phase === 'pending') {

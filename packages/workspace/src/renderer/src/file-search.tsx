@@ -1,40 +1,25 @@
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
-import type { Conversation, Project, Worktree } from '../../shared/contracts'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { Conversation, Project } from '../../shared/contracts'
 import { api, errorMessage } from './api'
 import { Dialog } from './components/ui/dialog'
 import { Button } from './components/ui/button'
 import { useUI } from './ui-preferences'
+import { useWorktreeCatalogs } from './worktree-catalog'
 import { searchWorkspace, type SearchKind, type SearchResult } from './workspace-search'
 import './assets/file-search.css'
 
 type Results = { files: string[]; truncated: boolean }
-export default function FileSearch({ conversationId, projects, conversations, initialFilter = 'all', close, select }: {
-  conversationId?: string; projects: Project[]; conversations: Conversation[]; initialFilter?: SearchKind | 'all'; close: () => void; select: (result: SearchResult) => void
+export default function FileSearch({ conversationId, projects, conversations, worktreeVersion = 0, initialFilter = 'all', close, select }: {
+  conversationId?: string; projects: Project[]; conversations: Conversation[]; worktreeVersion?: number; initialFilter?: SearchKind | 'all'; close: () => void; select: (result: SearchResult) => void
 }) {
   const { t } = useUI()
   const id = useId(), input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState(''), [filter, setFilter] = useState<SearchKind | 'all'>(initialFilter)
   const [files, setFiles] = useState<Results>({ files: [], truncated: false })
-  const [trees, setTrees] = useState<{ projectId: string; tree: Worktree }[]>([])
   const [selected, setSelected] = useState(0), [loading, setLoading] = useState(false)
-  const [error, setError] = useState(''), [treeError, setTreeError] = useState(''), [treeLoading, setTreeLoading] = useState(true)
-  const worktreeErrorText = useEffectEvent(() => t('Some worktrees could not be loaded.', 'No se pudieron cargar algunos worktrees.'))
-  const projectKey = JSON.stringify(projects.map(project => project.id))
-  useEffect(() => {
-    const controller = new AbortController()
-    setTreeLoading(true); setTreeError(''); setTrees([])
-    const ids: string[] = JSON.parse(projectKey)
-    void Promise.allSettled(ids.map(async projectId => {
-      const values = await api<Worktree[]>(`/projects/${projectId}/worktrees`, undefined, undefined, controller.signal)
-      return values.map(tree => ({ projectId, tree }))
-    })).then(results => {
-      if (controller.signal.aborted) return
-      setTrees(results.flatMap(result => result.status === 'fulfilled' ? result.value : []))
-      if (results.some(result => result.status === 'rejected')) setTreeError(worktreeErrorText())
-      setTreeLoading(false)
-    })
-    return () => controller.abort()
-  }, [projectKey])
+  const [error, setError] = useState('')
+  const { values: trees, loading: treeLoading, error: treeFailed } = useWorktreeCatalogs(projects, worktreeVersion)
+  const treeError = treeFailed ? t('Some worktrees could not be loaded.', 'No se pudieron cargar algunos worktrees.') : ''
   useEffect(() => {
     const controller = new AbortController()
     setFiles({ files: [], truncated: false }); setError('')
@@ -51,7 +36,11 @@ export default function FileSearch({ conversationId, projects, conversations, in
   const labels: Record<SearchKind, string> = { files: t('Files (active chat)', 'Archivos (chat activo)'), conversations: t('Conversations', 'Conversaciones'), messages: t('Messages', 'Mensajes'), worktrees: 'Worktrees' }
   const kinds: SearchKind[] = ['conversations', 'messages', 'worktrees', 'files']
   const active = conversations.find(item => item.id === conversationId)
-  const fileResults: SearchResult[] = loading || error ? [] : files.files.slice(0, 50).map(path => ({ id: `file:${path}`, kind: 'files', label: path, context: active?.title || '', projectId: active?.projectId || '', conversationId, path }))
+  const fileResults: SearchResult[] = loading || error ? [] : files.files.slice(0, 50).map(path => {
+    const [, memberId, ...parts] = path.split('/')
+    const member = path.startsWith('@projects/') ? projects.find(project => project.id === memberId) : undefined
+    return { id: `file:${path}`, kind: 'files', label: member ? parts.join('/') : path, context: member?.name || active?.title || '', projectId: member?.id || active?.projectId || '', conversationId, path }
+  })
   const groups = kinds.filter(kind => filter === 'all' || filter === kind).map(kind => ({ kind, results: [...local, ...fileResults].filter(item => item.kind === kind) }))
   const results = groups.flatMap(group => group.results)
   const index = Math.min(selected, Math.max(0, results.length - 1))

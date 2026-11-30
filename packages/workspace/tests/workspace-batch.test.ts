@@ -73,3 +73,23 @@ describe('batch write approval', () => {
     expect(approve).not.toHaveBeenCalled()
   })
 })
+
+it('discovers workspace members and applies a single approved batch across them', async () => {
+  const [first, second] = await Promise.all([fixture(), fixture()])
+  const members = [{ id: 'first', name: 'First', root: first }, { id: 'second', name: 'Second', root: second }]
+  const approve = vi.fn(async () => true)
+  const tools = workspaceTools(first, approve, { projectScope: () => members })
+  expect(await tools.list_directory.execute!({ path: '@projects' }, options)).toEqual([
+    { name: 'First', directory: true, path: '@projects/first' },
+    { name: 'Second', directory: true, path: '@projects/second' },
+  ])
+  const paths = ['@projects/first/a.txt', '@projects/second/a.txt']
+  const files = paths.map((path) => ({ path, content: path }))
+  expect(await tools.write_files.execute!({ files }, options)).toEqual({ saved: paths })
+  expect(approve).toHaveBeenCalledTimes(1)
+  expect(await tools.read_file.execute!({ path: paths[1] }, options)).toBe(paths[1])
+  await expect(tools.read_file.execute!({ path: '@projects/second/.env' }, options)).rejects.toThrow()
+  await expect(tools.read_file.execute!({ path: '@projects/second/../a.txt' }, options)).rejects.toThrow()
+  members.pop()
+  await expect(tools.read_file.execute!({ path: paths[1] }, options)).rejects.toThrow('Choose a project')
+})

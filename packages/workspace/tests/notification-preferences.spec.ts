@@ -1,4 +1,3 @@
-import { workspaceAction } from './workspace-action.js'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
 let sessionCookies: Awaited<ReturnType<BrowserContext['cookies']>> = []
@@ -93,9 +92,7 @@ test('accepts once, resyncs on reload, and enables or disables in Settings only'
   expect(requests).toEqual(['GET', 'POST'])
   await page.reload()
   await expect.poll(() => requests.filter((method) => method === 'POST').length).toBe(2)
-  await workspaceAction(page, 'Activity')
-  await expect(page.getByRole('dialog').getByRole('button', { name: /notifications/i })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.locator('.workspace-header').getByRole('button', { name: 'Activity', exact: true, includeHidden: true })).toHaveCount(0)
   await settings(page)
   await page.getByRole('button', { name: 'Disable notifications', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Enable notifications', exact: true })).toBeEnabled()

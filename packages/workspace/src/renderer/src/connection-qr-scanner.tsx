@@ -80,6 +80,6 @@ export function ConnectionQrScanner({ onRead, onClose, onError }: {
     description={t('Point your camera at the QR shown in Connect phone on your computer.', 'Apunta la cámara al QR de Conectar teléfono en tu computadora.')}>
     <video className="connection-camera" ref={setVideo} autoPlay muted playsInline aria-label={t('Camera preview', 'Vista de la cámara')} />
     <p className="field-note">{t('The code is read on this device. Camera images are not uploaded.', 'El código se lee en este dispositivo. Las imágenes de la cámara no se suben al servidor.')}</p>
-    <div className="dialog-actions"><Button variant="secondary" onClick={onClose}>{t('Cancel', 'Cancelar')}</Button></div>
+    <div className="dialog-actions"><Button cancelAction variant="secondary" onClick={onClose}>{t('Cancel', 'Cancelar')}</Button></div>
   </Dialog>
 }

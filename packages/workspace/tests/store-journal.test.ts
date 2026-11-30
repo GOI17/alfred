@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { conversationSchema } from '../src/shared/contracts.js'
+import type { StateDelta } from '../src/shared/state-delta.js'
 import { Store } from '../src/server/store.js'
 
 const roots: string[] = []
@@ -73,6 +74,18 @@ test('conversation transactions serialize with global writes and isolate drafts'
 })
 
 
+test('keeps workspace conversation ownership separate from project ownership after journal replay', async () => {
+  const { root, store } = await fixture()
+  const projectId = randomUUID()
+  const workspaceGroupId = randomUUID()
+  const base = { projectId, workspacePath: '/fixture', title: 'Conversation', createdAt: new Date().toISOString(), layout: { type: 'pane', id: randomUUID(), kind: 'chat' } }
+  const projectChat = conversationSchema.parse({ ...base, id: randomUUID() })
+  const workspaceChat = conversationSchema.parse({ ...base, id: randomUUID(), workspaceGroupId })
+  await store.update(db => { db.conversations.push(projectChat, workspaceChat) })
+  const reopened = await new Store(root).open()
+  expect(reopened.get().conversations.map(chat => [chat.projectId, chat.workspaceGroupId])).toEqual([[projectId, undefined], [projectId, workspaceGroupId]])
+})
+
 test('public projections share unchanged entities across both local and global commits', async () => {
   const { store } = await fixture()
   const make = () => conversationSchema.parse({ id: randomUUID(), projectId: randomUUID(), workspacePath: '/fixture', title: 'Before', createdAt: new Date().toISOString(), layout: { type: 'pane', id: randomUUID(), kind: 'chat' },
@@ -100,6 +113,58 @@ test('recovery rejects an invalid intermediate transaction even if later repaire
   await store.update(db => { db.activeChatgptAccount = 'second' })
   await writeFile(join(root, 'journal', '0000000000000001.json'), JSON.stringify({ base: 0, delta: { fields: { version: { value: 2 } }, removed: [] } }))
   await expect(new Store(root).open()).rejects.toThrow()
+})
+
+const fields = (changes: Record<string, StateDelta>, length?: number): StateDelta => ({ fields: changes, removed: [], length })
+const value = (value: unknown): StateDelta => ({ value })
+
+async function activityJournal() {
+  const { root, store } = await fixture()
+  const journal = join(root, 'journal')
+  const checkpoint = join(root, 'workspace.json')
+  const notes = Array.from({ length: 25 }, (_, index) => `Note ${index}`)
+  const partial = { id: randomUUID(), role: 'assistant' as const, text: 'Before', notes, createdAt: new Date().toISOString() }
+  const conversation = conversationSchema.parse({ id: randomUUID(), projectId: randomUUID(), workspacePath: '/fixture', title: 'Chat', createdAt: new Date().toISOString(), layout: { type: 'pane', id: randomUUID(), kind: 'chat' }, messages: [partial], execution: { provider: 'openai', messages: '[]', partial, uncertain: true } })
+  const saved = JSON.stringify({ ...store.get(), conversations: [conversation], journalRevision: 10860 })
+  await writeFile(checkpoint, saved)
+  const transaction = (revision: number, delta: StateDelta) => writeFile(join(journal, `${String(revision).padStart(16, '0')}.json`), JSON.stringify({ base: revision - 1, delta }))
+  return { root, journal, checkpoint, notes, conversation, saved, transaction }
+}
+
+test('replays sparse activity notes without shifting later edits or changing the journal on open', async () => {
+  const { root, journal, checkpoint, notes, conversation, saved, transaction } = await activityJournal()
+  const sparseNotes = fields({ 27: value('Already recorded') }, 28)
+  await transaction(10861, fields({ conversations: fields({ 0: fields({
+    messages: fields({ 0: fields({ notes: sparseNotes, text: value('Recovered response') }) }, 1),
+    execution: fields({ partial: fields({ notes: sparseNotes }) }),
+    queuePaused: value(true),
+  }) }, 1) }))
+  const damagedPath = join(journal, '0000000000010861.json')
+  const damaged = await readFile(damagedPath, 'utf8')
+  await transaction(10862, fields({ conversations: fields({ 0: fields({
+    messages: fields({ 0: fields({ notes: fields({ 26: value('Recorded later'), 28: value('New note') }, 29) }) }, 1),
+  }) }, 1) }))
+
+  const reopened = await new Store(root).open()
+  const recovered = reopened.conversation(conversation.id)!
+  const missing = '[Activity note unavailable]'
+  expect(reopened.version).toBe(10862)
+  expect(recovered.queuePaused).toBe(true)
+  expect(recovered.messages[0]).toMatchObject({ text: 'Recovered response', notes: [...notes, missing, 'Recorded later', 'Already recorded', 'New note'] })
+  expect(recovered.execution).toMatchObject({ uncertain: true, partial: { notes: [...notes, missing, missing, 'Already recorded'] } })
+  expect(await readFile(checkpoint, 'utf8')).toBe(saved)
+  expect(await readFile(damagedPath, 'utf8')).toBe(damaged)
+  await reopened.updateConversationMetadata(conversation.id, item => { item!.title = 'Still writable' })
+  expect((await new Store(root).open()).get()).toEqual(reopened.get())
+})
+
+test.each([
+  fields({ 0: fields({ notes: fields({ 25: value(null), 27: value('Valid note') }, 28) }) }, 1),
+  fields({}, 2),
+])('does not repair explicit invalid notes or missing messages (%#)', async (messages) => {
+  const { root, transaction } = await activityJournal()
+  await transaction(10861, fields({ conversations: fields({ 0: fields({ messages }) }, 1) }))
+  await expect(new Store(root).open()).rejects.toThrow('Cannot replay journal/0000000000010861.json')
 })
 
 test('public projections exclude runtime checkpoints and provider credentials', async () => {

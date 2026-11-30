@@ -1,12 +1,12 @@
 import { memo, lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Maximize2, Minimize2, Minus } from 'lucide-react'
+import { Maximize2, Minimize2, Minus, ChevronDown, ChevronRight, FileIcon } from './components/ui/icon'
 import { api, errorMessage } from './api'
 import { useUI } from './ui-preferences'
 import { Button } from './components/ui/button'
 import './assets/panel-content.css'
 import './assets/file-viewer.css'
 const Editor = lazy(() => import('./file-editor'))
-type Listing = { entries: { name: string; directory: boolean }[]; truncated: boolean }
+type Listing = { entries: { name: string; directory: boolean; path?: string }[]; truncated: boolean }
 const Folder = memo(function Folder({ base, path, select, activePath }: { base: string; path: string; select: (path: string) => void; activePath: string }) {
   const { t } = useUI()
   const [listing, setListing] = useState<Listing>()
@@ -19,9 +19,9 @@ const Folder = memo(function Folder({ base, path, select, activePath }: { base: 
     const relative = activePath.slice(prefix.length)
     const separator = relative.indexOf('/')
     if (separator < 0) return
-    const ancestor = `${prefix}${relative.slice(0, separator)}`
+    const ancestor = listing?.entries.find(entry => entry.path && activePath.startsWith(`${entry.path}/`))?.path || `${prefix}${relative.slice(0, separator)}`
     setExpanded(items => items.includes(ancestor) ? items : [...items, ancestor])
-  }, [activePath, path])
+  }, [activePath, path, listing])
   useEffect(() => {
     activeFile.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [activePath, listing])
@@ -31,10 +31,10 @@ const Folder = memo(function Folder({ base, path, select, activePath }: { base: 
     return () => controller.abort()
   }, [base, path])
   return <ul className="file-tree">{error ? <li role="alert">{error}</li> : !listing ? <li>{t('Loading…', 'Cargando…')}</li> : <>{listing.entries.map(entry => {
-    const child = path === '.' ? entry.name : `${path}/${entry.name}`
+    const child = entry.path ?? (path === '.' ? entry.name : `${path}/${entry.name}`)
     const open = expanded.includes(child)
     const active = !entry.directory && child === activePath
-    return <li key={child}><button ref={active ? activeFile : undefined} title={child} aria-current={active ? 'true' : undefined} aria-expanded={entry.directory ? open : undefined} onClick={() => entry.directory ? setExpanded(items => open ? items.filter(item => item !== child) : [...items, child]) : select(child)}>{entry.directory ? (open ? '▾ ' : '▸ ') : active ? '● ' : '· '}{entry.name}</button>{entry.directory && open && <Folder base={base} path={child} select={select} activePath={activePath} />}</li>
+    return <li key={child}><button ref={active ? activeFile : undefined} title={child} aria-current={active ? 'true' : undefined} aria-expanded={entry.directory ? open : undefined} onClick={() => entry.directory ? setExpanded(items => open ? items.filter(item => item !== child) : [...items, child]) : select(child)}>{entry.directory ? (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />) : <FileIcon size={12} />}{entry.name}</button>{entry.directory && open && <Folder base={base} path={child} select={select} activePath={activePath} />}</li>
   })}{listing.truncated && <li>{t('Limited to 500 entries.', 'Limitado a 500 entradas.')}</li>}</>}</ul>
 })
 export default function FileViewer({ conversationId, close, openFile }: { conversationId: string; close: () => void; openFile?: { path: string } }) {

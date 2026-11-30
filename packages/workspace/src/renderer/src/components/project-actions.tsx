@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import DropdownMenu, { DropdownItem, DropdownItemGroup } from '@atlaskit/dropdown-menu'
 import AtlassianButton from '@atlaskit/button/new'
-import { Ellipsis, Trash2 } from 'lucide-react'
+import { Ellipsis, Trash2 } from './ui/icon'
 import { useUI } from '../ui-preferences'
 
 export function ProjectActions({ removeProject }: { removeProject: () => void }) {

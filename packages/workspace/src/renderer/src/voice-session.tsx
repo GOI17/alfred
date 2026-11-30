@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { playSpeech } from './reply-speech'
-import { Mic } from 'lucide-react'
+import { Mic } from './components/ui/icon'
 import { Button } from './components/ui/button'
 import './assets/voice-session.css'
 import type { AgentState, Conversation, ProviderId } from '../../shared/contracts'

@@ -16,13 +16,30 @@ function freeze<T>(value: T): T {
 
 const conversationMetadataSchema = conversationSchema.omit({ messages: true })
 
+// A journal patch can extend an activity log without providing every index.
+// Keep the positions so later patches still address the original notes. Only
+// fill holes; explicitly invalid values must still fail schema validation.
+function restoreNoteHoles(message: Message | undefined): Message | undefined {
+  const notes = message?.notes
+  if (!message || !Array.isArray(notes)) return message
+  const firstHole = notes.findIndex((_, index) => !Object.hasOwn(notes, index))
+  if (firstHole === -1) return message
+  const restored = notes.slice()
+  for (let index = firstHole; index < notes.length; index++) {
+    if (!Object.hasOwn(notes, index)) restored[index] = '[Activity note unavailable]'
+  }
+  return { ...message, notes: restored }
+}
+
 function validateConversation(before: Conversation | undefined, next: Conversation): Conversation {
   if (!before || !next || typeof next !== 'object') return conversationSchema.parse(next)
   const result = { ...before }
   for (const key of Object.keys(conversationSchema.shape) as (keyof Conversation)[]) {
     if (Object.is(before[key], next[key])) continue
     const value = key === 'messages' && Array.isArray(next.messages)
-      ? next.messages.map((message, index) => message === before.messages[index] ? message : messageSchema.parse(message))
+      ? Array.from(next.messages, (message, index) => message && message === before.messages[index] ? message : messageSchema.parse(restoreNoteHoles(message)))
+      : key === 'execution' && next.execution?.partial
+        ? conversationSchema.shape.execution.parse({ ...next.execution, partial: restoreNoteHoles(next.execution.partial) })
       : conversationSchema.shape[key].parse(next[key])
     Object.defineProperty(result, key, { value, enumerable: true, configurable: true, writable: true })
     if (value === undefined) delete result[key]
@@ -38,7 +55,7 @@ function validateTransaction(before: Database, next: Database): Database {
   for (const key of Object.keys(databaseSchema.shape) as (keyof Database)[]) {
     if (Object.is(before[key], next[key])) continue
     const value = key === 'conversations' && Array.isArray(next.conversations)
-      ? next.conversations.map((item, index) => item === before.conversations[index] ? item : validateConversation(before.conversations[index], item))
+      ? Array.from(next.conversations, (item, index) => item && item === before.conversations[index] ? item : validateConversation(before.conversations[index], item))
       : databaseSchema.shape[key].parse(next[key])
     Object.defineProperty(result, key, { value, enumerable: true, configurable: true, writable: true })
     if (value === undefined) delete result[key]
@@ -89,9 +106,9 @@ export class Store {
         return this.publicClone(publicItem)
       }))),
       providers: [
-        ...data.providers.map(({ id, model }) => ({ id, model })),
+        ...data.providers.map(({ id, model, reasoningEffort, serviceTier, catalogRevision }) => ({ id, model, ...(catalogRevision ? { catalogRevision } : {}), ...(reasoningEffort ? { reasoningEffort } : {}), ...(serviceTier ? { serviceTier } : {}) })),
         ...data.chatgptAccounts.filter(account => account.id === data.activeChatgptAccount && account.encryptedTokens && account.model)
-          .map(account => ({ id: 'chatgpt' as const, model: account.model })),
+          .map(({ model, reasoningEffort, serviceTier }) => ({ id: 'chatgpt' as const, model, ...(reasoningEffort ? { reasoningEffort } : {}), ...(serviceTier ? { serviceTier } : {}) })),
       ],
     })
     return this.publicState

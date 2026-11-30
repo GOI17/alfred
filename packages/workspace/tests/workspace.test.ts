@@ -34,6 +34,23 @@ describe('project lifecycle', () => {
     expect(service.state().conversations).toHaveLength(0)
     expect(await readFile(join(repository, 'hello.txt'), 'utf8')).toBe('hello\n')
   })
+  it('creates group conversations with all members and updates legacy conversation scopes', async () => {
+    const { root, repository, service } = await fixture()
+    const folder = join(root, 'second project')
+    await mkdir(folder)
+    const [first, second] = await Promise.all([service.addProject(repository), service.addProject(folder)])
+    const groupId = randomUUID()
+    const legacy = await service.addConversation(first.id, first.path, groupId)
+    const projectIds = [first.id, second.id]
+    await service.setWorkspaceProjects(groupId, projectIds, true)
+    expect(service.conversation(legacy.id).workspaceProjectIds).toEqual(projectIds)
+    const chat = await service.addWorkspaceConversation(groupId, projectIds)
+    expect(chat).toMatchObject({ workspaceGroupId: groupId, workspaceProjectIds: projectIds })
+    await expect(service.addWorkspaceConversation(groupId, [first.id], { projectId: second.id, path: second.path })).rejects.toThrow('must belong')
+    await service.setWorkspaceProjects(groupId, [first.id])
+    expect(service.conversation(chat.id).workspaceProjectIds).toEqual([first.id])
+    expect(service.conversation(legacy.id).workspaceProjectIds).toEqual([first.id])
+  })
   it('supports plain folders and rejects foreign workspace paths', async () => {
     const { service, root, repository } = await fixture()
     const folder = join(root, 'folder')

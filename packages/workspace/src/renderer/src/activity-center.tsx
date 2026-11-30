@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bell } from 'lucide-react'
+import { Bell } from './components/ui/icon'
 import type { Conversation, PublicState } from '../../shared/contracts'
 import { Button } from './components/ui/button'
 import { Dialog } from './components/ui/dialog'

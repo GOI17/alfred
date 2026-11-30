@@ -1,7 +1,8 @@
+import { DisclosureChevron } from './components/ui/icon'
 import { takeMessageNavigation } from './search-message-navigation'
 import { flushSync } from 'react-dom'
-import { memo, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { ArrowDown, ArrowUp, Square, Ellipsis, Sparkles, X, Mic, Paperclip } from 'lucide-react'
+import { memo, useContext, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpRight, Square, Ellipsis, Sparkles, X, Mic, Paperclip, AudioWaveform, Bot, SlidersHorizontal } from './components/ui/icon'
 import type { AgentState, Conversation, PublicState, ProviderId } from '../../shared/contracts'
 import { attachmentMediaType, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES, type Attachment } from '../../shared/attachments'
 import { errorMessage } from './api'
@@ -9,6 +10,8 @@ import { ChatRuntimeState, useChatRequest } from './chat-runtime-state'
 import { Button } from './components/ui/button'
 import { ApprovalCard } from './approval-card'
 import { useDictation } from './use-dictation'
+import { CommandScope, OpenCommandPalette, workspaceCommands, type WorkspaceCommand } from './command-registry'
+import CommandPalette from './command-palette'
 import { VoiceSettings } from './voice-settings'
 import { VoiceSession } from './voice-session'
 import { ComposerInput } from './composer-input'
@@ -20,6 +23,7 @@ import { ChatQuotes } from './quote-selection'
 import { ContextPermissions } from './context-permissions'
 import { useUI } from './ui-preferences'
 import { useChatReading } from './use-chat-reading'
+import { MessageAttachments } from './message-attachments'
 import './assets/attachments.css'
 import './assets/message-queue.css'
 import './assets/message-phases.css'
@@ -37,12 +41,10 @@ const ChatMessage = memo(function ChatMessage({ message, conversationId, active 
             <div className="message-avatar">{message.role === 'user' ? t('You', 'Tú') : 'a·'}</div>
             <div className="message-content">
               <div className="message-heading">{message.role === 'user' ? t('You', 'Tú') : t('Assistant', 'Asistente')}<time>{new Date(message.createdAt).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' })}</time></div>
-              {!!message.attachments?.length && <div className="attachment-list" aria-label={t('Attachments', 'Adjuntos')}>
-                {message.attachments.map((file, index) => <a className="attachment-chip" key={index} download={file.name} href={`data:${file.mediaType};base64,${file.data}`} title={`${t('Download', 'Descargar')} ${file.name}`}><Paperclip size={14} /><span>{file.name}</span></a>)}
-              </div>}
+              {!!message.attachments?.length && <MessageAttachments files={message.attachments} />}
               {message.role === 'assistant' && message.segments?.length ? <div className="message-phases">
                 {message.segments.some((segment) => segment.kind === 'activity') && <details className="message-activity" open={active ? true : undefined}>
-                  <summary>{t('Activity', 'Actividad')}</summary>
+                  <summary className="workspace-disclosure"><DisclosureChevron />{t('Activity', 'Actividad')}</summary>
                   {message.segments.filter((segment) => segment.kind === 'activity').map((segment, index) => <div className="markdown message-phase" key={index}><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>)}
                 </details>}
                 {message.segments.filter((segment) => segment.kind !== 'activity').map((segment, index) => <section className="message-result" key={index}>
@@ -50,7 +52,7 @@ const ChatMessage = memo(function ChatMessage({ message, conversationId, active 
                   <div className="markdown"><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>
                 </section>)}
               </div> : <div className="markdown"><Markdown conversationId={conversationId}>{message.text}</Markdown></div>}
-              {message.notes.length > 0 && <details className="tool-notes"><summary>{t('Tool log and notices', 'Herramientas y avisos')} · {message.notes.length}</summary>{message.notes.map((note, index) => <p key={index}>{note}</p>)}</details>}
+              {message.notes.length > 0 && <details className="tool-notes"><summary className="workspace-disclosure"><DisclosureChevron />{t('Tool log and notices', 'Herramientas y avisos')} · {message.notes.length}</summary>{message.notes.map((note, index) => <p key={index}>{note}</p>)}</details>}
             </div>
           </article>
 })
@@ -70,14 +72,10 @@ const MessageRow = memo(function MessageRow({ message, conversationId, active, s
 })
 const emptyQueue: NonNullable<Conversation['queue']> = []
 function ConversationChat({ conversation, state, agent, settings }: Props) {
-  const controlsId = useId()
-  const [compact, setCompact] = useState(() => matchMedia('(max-width: 570px)').matches)
-  useEffect(() => {
-    const media = matchMedia('(max-width: 570px)')
-    const update = () => setCompact(media.matches)
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
+  const commandId = useId()
+  const openCommands = useContext(OpenCommandPalette)
+  const [localCommands, setLocalCommands] = useState<WorkspaceCommand[]>()
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false)
   const { t, replyVoice } = useUI()
   const [text, setText] = useState(() => { try { return sessionStorage.getItem(`alfred.draft.${conversation.id}`) || '' } catch { return '' } })
   const dictation = useDictation(words => setText(current => current + (current && !/\s$/.test(current) ? ' ' : '') + words))
@@ -137,7 +135,8 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
   const history = useMemo(() => [...conversation.messages.filter(message => message.role === 'user'), ...queue]
     .map(message => message.text).filter(text => text.trim()), [conversation.messages, queue])
   const configured = state.providers.some((item) => item.id === provider)
-  const canSend = !sending && !reading && !queueAction && (!!text.trim() || !!attachments.length)
+  const hasDraft = !!text.trim() || !!attachments.length
+  const canSend = !sending && !reading && !queueAction && hasDraft
   useEffect(() => { try { sessionStorage.setItem(`alfred.draft.${conversation.id}`, text) } catch { /* Storage may be unavailable. */ } }, [conversation.id, text])
   function scrollToLatest() { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight }
   function resumeFollowing() {
@@ -216,13 +215,25 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
   }
   const latestLabel = t('Back to latest', 'Volver a lo más reciente')
   const sendLabel = busy || queue.length || conversation.queuePaused ? t('Queue message', 'Poner mensaje en cola') : t('Send message', 'Enviar mensaje')
-  // Reuse the dictation slot for Stop on phones; never squeeze the model picker.
-  const dictationInMenu = compact && busy
-  const dictationControl = <Button type="button" variant={dictationInMenu ? "ghost" : "secondary"} size={dictationInMenu ? "action-row" : "icon"} disabled={sending || dictation.busy} aria-label={dictationLabel} title={dictationLabel} aria-pressed={dictation.active} onClick={dictation.toggle}>{dictation.active ? <Square size={15} fill="currentColor" /> : <Mic size={17} />}{dictationInMenu && dictationLabel}</Button>
-  const stopControl = <Button type="button" variant="secondary" size="icon" disabled={queueAction || sending} aria-label={t('Stop response and pause queue', 'Detener respuesta y pausar cola')} onClick={() => void act('stop')}><Square size={15} /></Button>
-  const contextControls = <ContextPermissions labeled={compact} conversation={conversation} state={state} provider={provider} busy={busy || sending || queueAction} />
-  const voiceSettings = <VoiceSettings labeled={compact} mode={dictation.mode} disabled={voice || sending || dictation.active || dictation.busy} onChange={mode => { dictation.cancel(); dictation.setMode(mode) }} />
-  return <div className="chat-panel">
+  const voiceSettingsDisabled = voice || sending || dictation.active || dictation.busy
+  const commands = useRef({ voiceSettingsDisabled, voice, sending, reading, t })
+  useLayoutEffect(() => { commands.current = { voiceSettingsDisabled, voice, sending, reading, t } })
+  useLayoutEffect(() => {
+    const scope = conversation.id
+    const voiceId = `${commandId}-voice-settings`, filesId = `${commandId}-add-files`
+    const removeVoice = workspaceCommands.register(voiceId, {
+      scope, available: () => !!composer.current?.getClientRects().length,
+      command: () => ({ id: voiceId, label: commands.current.t('Voice settings', 'Ajustes de voz'), icon: SlidersHorizontal,
+        disabled: commands.current.voiceSettingsDisabled, run: () => setVoiceSettingsOpen(true) }),
+    })
+    const removeFiles = workspaceCommands.register(filesId, {
+      scope, available: () => !!composer.current?.getClientRects().length,
+      command: () => ({ id: filesId, label: commands.current.t('Add files', 'Adjuntar archivos'), icon: Paperclip,
+        disabled: commands.current.voice || commands.current.sending || commands.current.reading, run: () => fileInput.current?.click() }),
+    })
+    return () => { removeVoice(); removeFiles() }
+  }, [commandId, conversation.id])
+  return <CommandScope.Provider value={conversation.id}><div className="chat-panel">
     <div className="message-history">
       <div className="messages" ref={scroller} tabIndex={0} role="region" aria-label={t('Conversation history', 'Historial de conversación')} onScroll={() => {
         const element = scroller.current
@@ -233,11 +244,11 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
       }}>
         <div ref={messageContent} style={{ display: 'flow-root' }}>
           {!conversation.messages.length && <div className="chat-welcome">
-            <span className="welcome-symbol"><Sparkles size={27} strokeWidth={1.4} /></span>
+            <span className="welcome-symbol"><Sparkles size={27} /></span>
             <p className="eyebrow">{t('A SPACE TO THINK AND CREATE', 'UN ESPACIO PARA PENSAR Y CREAR')}</p>
             <h1>{t('What shall we build today?', '¿Qué construimos hoy?')}</h1>
             <p>{t('An idea, a problem, the next step.', 'Una idea, un problema, el siguiente paso.')}<br />{t('It all starts here, in your project.', 'Todo empieza aquí, en tu proyecto.')}</p>
-            <div className="prompt-suggestions">{[t('Explore this project', 'Explora este proyecto'), t('Help me plan a feature', 'Ayúdame a planear una funcionalidad'), t('Review the code and suggest improvements', 'Revisa el código y sugiere mejoras')].map((prompt) => <button key={prompt} onClick={() => setText(prompt)}>{prompt}<span>↗</span></button>)}</div>
+            <div className="prompt-suggestions">{[t('Explore this project', 'Explora este proyecto'), t('Help me plan a feature', 'Ayúdame a planear una funcionalidad'), t('Review the code and suggest improvements', 'Revisa el código y sugiere mejoras')].map((prompt) => <button key={prompt} onClick={() => setText(prompt)}>{prompt}<ArrowUpRight size={15} /></button>)}</div>
           </div>}
           <MessageList messages={conversation.messages} conversationId={conversation.id} busy={busy} scroller={scroller} />
           <SubagentsPanel projections={conversation.subagents} />
@@ -280,34 +291,32 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         {!!attachments.length && <div className="attachment-list" aria-label={t('Pending attachments', 'Adjuntos pendientes')}>
           {attachments.map((file, index) => <span className="attachment-chip" key={index}><Paperclip size={14} /><span title={file.name}>{file.name}</span><button type="button" disabled={sending || reading} aria-label={`${t('Remove', 'Quitar')} ${file.name}`} onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></span>)}
         </div>}
-        <ComposerInput onVoice={startVoice} history={history} conversationId={conversation.id} harness={conversation.harness} value={text} onChange={setText} sending={sending} busy={busy} onSend={() => void send()} settings={settings} />
-        <div className="composer-footer">
-          {compact && <><Button variant="ghost" size="icon" popoverTarget={controlsId} aria-label={t('More message controls', 'Más controles del mensaje')} onClick={event => {
-            const rect = event.currentTarget.getBoundingClientRect()
-            const style = document.getElementById(controlsId)?.style
-            style?.setProperty('--controls-bottom', `${window.innerHeight - rect.top + 4}px`)
-            style?.setProperty('--controls-left', `${rect.left}px`)
+        <div className="composer-prompt-row">
+          <ComposerInput onVoice={startVoice} history={history} conversationId={conversation.id} harness={conversation.harness} value={text} onChange={setText} sending={sending} busy={busy} onSend={() => void send()} settings={settings} />
+          <Button type="button" variant="ghost" size="icon" command={false} data-composer-commands aria-haspopup="dialog" aria-label={t('Open command palette', 'Abrir paleta de comandos')} title={t('Open command palette', 'Abrir paleta de comandos')} onClick={() => {
+            if (openCommands) openCommands(conversation.id)
+            else setLocalCommands(workspaceCommands.commands(conversation.id))
           }}><Ellipsis size={18} /></Button>
-          <div id={controlsId} popover="auto" className="mobile-actions-popup composer-actions-popup" onClick={event => {
-            if (event.target instanceof Element && event.target.closest('button') && event.currentTarget.contains(event.target)) event.currentTarget.hidePopover()
-          }}>{contextControls}{voiceSettings}{dictationInMenu && dictationControl}</div></>}
+        </div>
+        <div className="composer-footer">
+          <input ref={fileInput} type="file" multiple hidden onChange={(event) => { void addFiles(Array.from(event.target.files || [])); event.target.value = '' }} />
           <div className="attachment-controls">
-            <input ref={fileInput} type="file" multiple hidden onChange={(event) => { void addFiles(Array.from(event.target.files || [])); event.target.value = '' }} />
-            <span data-control="context-control" title={t('Execution is provided by the configured runtime adapter', 'La ejecución corresponde al adaptador de runtime configurado')}>{t('Runtime', 'Runtime')}</span>
-            <ModelPicker state={state} provider={provider} onSelect={setProvider} settings={settings} disabled={sending} />
-            {!compact && contextControls}
+            <span className="composer-agent" data-control="context-control" title={t('Runs through the configured agent integration', 'Se ejecuta mediante la integración de agente configurada')}><Bot size={15} aria-hidden="true" /><span>{t('Agent', 'Agente')}</span></span>
+            <ContextPermissions conversation={conversation} state={state} provider={provider} busy={busy || sending || queueAction} />
           </div>
           <div className="queue-send-actions">
-            {!compact && voiceSettings}
-            {dictationInMenu ? stopControl : dictationControl}
-            <Button type="button" variant="secondary" size="icon" disabled={sending || reading} aria-label={t('Attach files', 'Adjuntar archivos')} title={t('Attach images or text · maximum 2 MB per file', 'Adjuntar imágenes o texto · máximo 2 MB por archivo')} onClick={() => fileInput.current?.click()}><Paperclip size={17} /></Button>
-            {busy && !compact && stopControl}
-            <Button type="submit" size="icon" disabled={!canSend} aria-label={sendLabel} title={sendLabel}><ArrowUp size={19} /></Button>
+            <ModelPicker state={state} provider={provider} onSelect={setProvider} settings={settings} disabled={sending} />
+            <Button type="button" variant="secondary" size="icon" disabled={sending || dictation.busy} commandIcon={dictation.active ? Square : Mic} aria-label={dictationLabel} title={dictationLabel} aria-pressed={dictation.active} onClick={dictation.toggle}>{dictation.active ? <Square size={15} /> : <Mic size={17} />}</Button>
+            {hasDraft ? <Button type="submit" size="icon" disabled={!canSend} commandIcon={ArrowUp} aria-label={sendLabel} title={sendLabel}><ArrowUp size={19} /></Button>
+              : busy || sending ? <Button type="button" variant="secondary" size="icon" disabled={queueAction || sending} commandIcon={Square} aria-label={t('Stop response and pause queue', 'Detener respuesta y pausar cola')} onClick={() => void act('stop')}><Square size={15} /></Button>
+              : <Button type="button" variant="secondary" size="icon" disabled={reading || queueAction || !!queue.length} commandIcon={AudioWaveform} aria-label={t('Start voice', 'Iniciar voz')} onClick={startVoice}><AudioWaveform size={17} /></Button>}
           </div>
         </div>
         {(dictation.active || dictation.notice) && <p role="status">{dictation.active ? t('Dictating…', 'Dictando…') : dictation.notice}</p>}
         {reading && <p role="status">{t('Preparing attachments…', 'Preparando adjuntos…')}</p>}
       </form>
+      {localCommands && <CommandPalette commands={localCommands} close={() => setLocalCommands(undefined)} />}
+      <VoiceSettings open={voiceSettingsOpen} onClose={() => setVoiceSettingsOpen(false)} mode={dictation.mode} disabled={voiceSettingsDisabled} onChange={mode => { dictation.cancel(); dictation.setMode(mode) }} />
     </div>
-  </div>
+  </div></CommandScope.Provider>
 }

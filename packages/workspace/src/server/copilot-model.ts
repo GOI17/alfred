@@ -3,6 +3,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModel } from 'ai'
 import { z } from 'zod'
 import { providerContextCapacity, type ContextCapacity } from '../shared/context-capacity.js'
+import { modelCapabilities, type ModelCapabilities } from '../shared/reasoning-effort.js'
 import { CopilotError, copilotHeaders, copilotSession, type CopilotSession } from './copilot.js'
 
 const remoteModel = z.object({
@@ -13,12 +14,12 @@ const remoteModel = z.object({
   capabilities: z.object({
     type: z.string().optional(),
     limits: z.unknown().optional(),
-    supports: z.object({ tool_calls: z.boolean().optional(), streaming: z.boolean().optional() }).optional(),
-  }).optional(),
-})
+    supports: z.object({ tool_calls: z.boolean().optional(), streaming: z.boolean().optional() }).passthrough().optional(),
+  }).passthrough().optional(),
+}).passthrough()
 type RemoteModel = z.infer<typeof remoteModel>
 type Endpoint = '/v1/messages' | '/responses' | '/chat/completions'
-type CopilotModel = { id: string; name: string; endpoint: Endpoint; contextCapacity?: ContextCapacity }
+type CopilotModel = { id: string; name: string; endpoint: Endpoint; contextCapacity?: ContextCapacity } & ModelCapabilities
 
 function modelEndpoint(model: RemoteModel): Endpoint | undefined {
   // The account's live routing metadata wins over model-name conventions.
@@ -51,7 +52,7 @@ export async function copilotModels(session: CopilotSession): Promise<CopilotMod
   // Some Individual accounts advertise no picker entries but do report enabled policies.
   if (!available.length && new URL(session.baseURL).hostname === 'api.individual.githubcopilot.com')
     available = candidates.filter((model) => model.policy?.state === 'enabled')
-  const models = available.map((model) => ({ id: model.id, name: model.display_name || model.name || model.id, endpoint: model.endpoint, ...(() => { const contextCapacity = providerContextCapacity('copilot', model.id, model); return contextCapacity.capacityTokens ? { contextCapacity } : {} })() }))
+  const models = available.map((model) => ({ id: model.id, name: model.display_name || model.name || model.id, endpoint: model.endpoint, ...modelCapabilities('copilot', model.id, model, model.endpoint), ...(() => { const contextCapacity = providerContextCapacity('copilot', model.id, model); return contextCapacity.capacityTokens ? { contextCapacity } : {} })() }))
   return [...new Map(models.map((model) => [model.id, model])).values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 

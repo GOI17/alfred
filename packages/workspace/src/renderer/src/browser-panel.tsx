@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, RotateCw, Globe, CornerDownLeft, ShieldAlert } from 'lucide-react'
+import { ArrowLeft, ArrowRight, RotateCw, Globe, ShieldAlert } from './components/ui/icon'
 import { socketUrl } from './api'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
@@ -151,7 +151,7 @@ export function BrowserPanel({
           aria-label="Open address"
           disabled={!online}
         >
-          <CornerDownLeft size={15} />
+          <ArrowRight size={15} />
         </Button>
       </form>
       <div className="browser-security">
@@ -225,7 +225,7 @@ export function BrowserPanel({
         />
         {(!url || url === 'about:blank') && (
           <div className="browser-placeholder">
-            <Globe size={34} strokeWidth={1.3} />
+            <Globe size={34} />
             <h3>Your website, alongside your work.</h3>
             <p>
               Open a page or your project server.

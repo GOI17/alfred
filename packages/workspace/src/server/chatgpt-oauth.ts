@@ -6,6 +6,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModel } from 'ai'
 import type { Store } from './store.js'
 import type { Vault } from './vault.js'
+import { modelCapabilities, type ReasoningEffort, type ModelServiceTier } from '../shared/reasoning-effort.js'
 
 const issuer = 'https://auth.openai.com'
 const resource = 'https://api.openai.com/v1'
@@ -42,6 +43,7 @@ export class ChatgptOAuth {
         email: account.email,
         label: `${account.email} · ${account.clientId.slice(-8)}`,
         connected: Boolean(account.encryptedTokens),
+        ...(account.catalogRevision ? { catalogRevision: account.catalogRevision } : {}),
         model: account.model,
         welcomed: account.welcomed,
       })),
@@ -157,7 +159,10 @@ export class ChatgptOAuth {
             subject: payload.sub || '',
             email,
             encryptedTokens: this.vault.encrypt(JSON.stringify(tokens)),
+            catalogRevision: randomUUID(),
             model: found?.model || '',
+            reasoningEffort: found?.reasoningEffort,
+            serviceTier: found?.serviceTier,
             welcomed: found?.welcomed || false,
           }
           db.chatgptAccounts = [...db.chatgptAccounts.filter((item) => item.id !== next.id), next]
@@ -262,8 +267,8 @@ export class ChatgptOAuth {
     const renewed = await this.tokens(this.account(accountId), tokens.access_token)
     return send(renewed.access_token)
   }
-  async models() {
-    const response = await this.authenticatedFetch(this.account().id, new Request(`${resource}/models`, {
+  async models(accountId?: string) {
+    const response = await this.authenticatedFetch(this.account(accountId).id, new Request(`${resource}/models`, {
       signal: AbortSignal.timeout(20_000),
     }))
     if (!response.ok)
@@ -279,20 +284,34 @@ export class ChatgptOAuth {
       .parse(await response.json())
     return catalog.models.filter((model) => model.visibility === 'list')
   }
-  async select(id: string, model?: string) {
+  async select(id: string, model?: string, reasoningEffort?: ReasoningEffort | null, serviceTier?: ModelServiceTier | null, scope?: string) {
     const account = this.account(id)
     if (!account.encryptedTokens) throw new Error('Esta cuenta necesita volver a conectarse.')
-    await this.store.update((db) => {
-      db.activeChatgptAccount = id
-    })
     if (model) {
-      if (!(await this.models()).some((item) => item.slug === model))
-        throw new Error('The model is not available for this account.')
-      await this.store.update((db) => {
-        const target = db.chatgptAccounts.find((item) => item.id === id)
-        if (target) target.model = model
-      })
+      const option = (await this.models(id)).find((item) => item.slug === model)
+      if (!option) throw new Error('The model is not available for this account.')
+      const capabilities = modelCapabilities('chatgpt', model, option)
+      if (reasoningEffort && !capabilities.reasoningEfforts?.includes(reasoningEffort))
+        throw new Error('This model does not support the selected reasoning effort.')
+      if (serviceTier && !capabilities.serviceTiers?.includes(serviceTier)) throw new Error('This model does not support the selected speed.')
     }
+    await this.store.update((db) => {
+      const target = db.chatgptAccounts.find((item) => item.id === id)
+      if (!target?.encryptedTokens) throw new Error('Esta cuenta necesita volver a conectarse.')
+      if (scope && (db.activeChatgptAccount !== id || scope !== `${id}:${target.catalogRevision ?? ''}`))
+        throw new Error('The provider connection changed. Reopen the model selector.')
+      db.activeChatgptAccount = id
+      if (!model) return
+      if (target.model !== model || reasoningEffort !== undefined) {
+        if (reasoningEffort) target.reasoningEffort = reasoningEffort
+        else delete target.reasoningEffort
+      }
+      if (target.model !== model || serviceTier !== undefined) {
+        if (serviceTier) target.serviceTier = serviceTier
+        else delete target.serviceTier
+      }
+      target.model = model
+    })
     this.changed()
   }
   async welcome(id: string) {

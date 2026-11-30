@@ -1,7 +1,7 @@
 import { Select } from './components/ui/input'
 import { useGitDialog } from './git-dialog'
 import { useEffect, useRef, useState } from 'react'
-import { Sparkles, Pencil, GitCommitHorizontal, GitBranch, RefreshCw, Check, FileText, Download, Upload, Search } from 'lucide-react'
+import { Sparkles, Pencil, GitCommitHorizontal, GitBranch, RefreshCw, Check, FileText, Download, Upload, Search } from './components/ui/icon'
 import type { GitHistory } from '../../shared/contracts'
 import { api, errorMessage } from './api'
 import { liveRefresh } from './live-refresh'
@@ -49,7 +49,7 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
     if (actionLock.current || !await confirm(t(
       'Send the staged diff (up to 24,000 characters) to the last AI provider used in this conversation? The suggestion replaces the draft but does not create a commit.',
       '¿Enviar el diff preparado (hasta 24.000 caracteres) al último proveedor de IA usado en esta conversación? La sugerencia sustituye el borrador, pero no crea un commit.',
-    )) || actionLock.current) return
+    ), t('Send diff and generate', 'Enviar diff y generar')) || actionLock.current) return
     actionLock.current = true
     setBusy('generate-message')
     setError('')
@@ -146,7 +146,7 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
         `Discard unstaged changes in ${preview.paths.length} file(s)? Staged changes and new files are retained. This cannot be undone through reflog. The file filter does not limit this action.`,
         `¿Descartar los cambios sin preparar de ${preview.paths.length} archivo(s)? Se conservan los cambios preparados y los archivos nuevos. No se puede deshacer mediante reflog. El filtro de archivos no limita esta acción.`,
       )
-      if (!await confirm(`${message}\n\n${preview.paths.slice(0, 20).join('\n')}${preview.paths.length > 20 ? '\n…' : ''}`)) return
+      if (!await confirm(`${message}\n\n${preview.paths.slice(0, 20).join('\n')}${preview.paths.length > 20 ? '\n…' : ''}`, t('Discard changes', 'Descartar cambios'))) return
       const applied = await api<{ output: string }>(`${endpoint}/git/action`, { action: 'discard-unstaged', ...(path ? { path } : {}), snapshot: preview.snapshot })
       setOutput(applied.output)
     } catch (cause) { setError(errorMessage(cause)) }
@@ -222,7 +222,7 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
           disabled={locked}
           title={t('Pull using the selected strategy', 'Actualizar con la estrategia seleccionada')}
           onClick={async () => {
-            if (pullStrategy === 'ff-only' || await confirm(t('Integrate upstream changes using the selected strategy? This may create conflicts or rewrite local commits.', '¿Integrar cambios remotos con la estrategia seleccionada? Puede generar conflictos o reescribir commits locales.')))
+            if (pullStrategy === 'ff-only' || await confirm(t('Integrate upstream changes using the selected strategy? This may create conflicts or rewrite local commits.', '¿Integrar cambios remotos con la estrategia seleccionada? Puede generar conflictos o reescribir commits locales.'), t('Integrate changes', 'Integrar cambios')))
               void act({ action: 'pull', strategy: pullStrategy })
           }}
         >
@@ -250,7 +250,7 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
           </Select>
         </label>
         <Button variant="ghost" size="small" disabled={locked} onClick={async () => {
-          if (await confirm(t('Fetch all remotes and remove stale remote-tracking references? Local branches are retained.', '¿Consultar todos los remotos y eliminar referencias remotas obsoletas? Se conservan las ramas locales.')))
+          if (await confirm(t('Fetch all remotes and remove stale remote-tracking references? Local branches are retained.', '¿Consultar todos los remotos y eliminar referencias remotas obsoletas? Se conservan las ramas locales.'), t('Fetch and prune', 'Consultar y depurar referencias')))
             void act({ action: 'fetch', prune: 'yes' })
         }}>Fetch + prune…</Button>
       </div>
@@ -269,12 +269,12 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
         </Button>
         {details.operation !== 'merge' && <Button size="small" variant="secondary" disabled={locked}
           onClick={async () => {
-            if (await confirm(t('Skip the current commit? Its changes and conflict-resolution edits will be discarded for this operation.', '¿Saltar el commit actual? Se descartarán sus cambios y las ediciones de resolución de esta operación.')))
+            if (await confirm(t('Skip the current commit? Its changes and conflict-resolution edits will be discarded for this operation.', '¿Saltar el commit actual? Se descartarán sus cambios y las ediciones de resolución de esta operación.'), t('Skip commit', 'Saltar commit')))
               void act({ action: 'skip', operation: details.operation! })
           }}>{t('Skip commit…', 'Saltar commit…')}</Button>}
         <Button size="small" variant="secondary" disabled={locked}
           onClick={async () => {
-            if (await confirm(t('Abort this operation? Conflict resolution edits may be lost.', '¿Abortar esta operación? Se pueden perder las ediciones de resolución de conflictos.')))
+            if (await confirm(t('Abort this operation? Conflict resolution edits may be lost.', '¿Abortar esta operación? Se pueden perder las ediciones de resolución de conflictos.'), t('Abort operation', 'Abortar operación')))
               void act({ action: 'abort', operation: details.operation! })
           }}>{t('Abort…', 'Abortar…')}</Button>
       </div>}
@@ -332,9 +332,9 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
         {(['cherry-pick', 'revert', 'recover', 'tag'] as const).map(action => <Button key={action} size="small" variant="secondary" disabled={locked || !!details?.operation}
           onClick={async () => {
             if (action === 'recover' || action === 'tag') {
-              const name = await prompt(t('New reference name (existing references are never overwritten)', 'Nombre de la nueva referencia (no se sobrescriben referencias existentes)'))
+              const name = await prompt(t('New reference name (existing references are never overwritten)', 'Nombre de la nueva referencia (no se sobrescriben referencias existentes)'), action === 'recover' ? t('Create branch', 'Crear rama') : t('Create tag', 'Crear etiqueta'))
               if (name?.trim()) void act({ action, hash: revision, name: name.trim() })
-            } else if (await confirm(t(`${action} ${revision.slice(0, 7)} on the current branch? This creates a commit and may cause conflicts.`, `¿${action} ${revision.slice(0, 7)} en la rama actual? Crea un commit y puede producir conflictos.`))) void act({ action, hash: revision })
+            } else if (await confirm(t(`${action} ${revision.slice(0, 7)} on the current branch? This creates a commit and may cause conflicts.`, `¿${action} ${revision.slice(0, 7)} en la rama actual? Crea un commit y puede producir conflictos.`), action === 'revert' ? t('Revert commit', 'Revertir commit') : t('Cherry-pick commit', 'Aplicar commit'))) void act({ action, hash: revision })
           }}>{action === 'recover' ? t('Create branch', 'Crear rama') : action === 'tag' ? t('Create tag', 'Crear tag') : action}</Button>)}
       </div>}
       {revision && /^[a-f0-9]{40,64}$/.test(revision) && <>
@@ -346,7 +346,7 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
                 ? t('Moves HEAD; keeps index and files.', 'Mueve HEAD; conserva índice y archivos.')
                 : mode === 'mixed' ? t('Moves HEAD and resets index; keeps files.', 'Mueve HEAD y restablece el índice; conserva archivos.')
                   : t('Moves HEAD, index and working files to the selected commit.', 'Mueve HEAD, índice y archivos al commit seleccionado.')
-              if (await confirm(`${explanation} ${t('Requires a clean tree. A recovery branch preserves the old HEAD. Published history may be rewritten. Proceed?', 'Requiere árbol limpio. Una rama de recuperación conserva el HEAD anterior. Puede reescribir historial publicado. ¿Continuar?')}`))
+              if (await confirm(`${explanation} ${t('Requires a clean tree. A recovery branch preserves the old HEAD. Published history may be rewritten. Proceed?', 'Requiere árbol limpio. Una rama de recuperación conserva el HEAD anterior. Puede reescribir historial publicado. ¿Continuar?')}`, t(`Reset (${mode})`, `Restablecer (${mode})`)))
                 void act({ action: 'reset', mode, hash: revision, head: details!.head })
             }}>Reset {mode}…</Button>)}
         </div>
@@ -356,11 +356,11 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
       {filePath && <div className="git-sync-bar">
         {revision === 'working' && changes.find(item => item.path === filePath)?.status === '??'
           ? <Button size="small" disabled={locked || !!details?.operation} onClick={async () => {
-            if (await confirm(t(`Ignore only ${filePath}? This edits .gitignore without staging it.`, `¿Ignorar solo ${filePath}? Modifica .gitignore sin prepararlo.`)))
+            if (await confirm(t(`Ignore only ${filePath}? This edits .gitignore without staging it.`, `¿Ignorar solo ${filePath}? Modifica .gitignore sin prepararlo.`), t('Ignore file', 'Ignorar archivo')))
               void act({ action: 'ignore-file', path: filePath })
           }}>{t('Ignore file…', 'Ignorar archivo…')}</Button>
           : revision === 'working' && <Button size="small" disabled={locked || !!details?.operation || !diff || diff.truncated || !!diffError} onClick={async () => {
-            if (diff && await confirm(t(`Discard unstaged changes to ${filePath}? Staged content is retained. Uncommitted edits cannot be recovered through reflog.`, `¿Descartar los cambios sin preparar de ${filePath}? Se conserva lo preparado. Las ediciones descartadas no se recuperan con reflog.`)))
+            if (diff && await confirm(t(`Discard unstaged changes to ${filePath}? Staged content is retained. Uncommitted edits cannot be recovered through reflog.`, `¿Descartar los cambios sin preparar de ${filePath}? Se conserva lo preparado. Las ediciones descartadas no se recuperan con reflog.`), t('Discard changes', 'Descartar cambios')))
               void act({ action: 'discard', path: filePath, snapshot: diff.text })
           }}>{t('Discard unstaged changes…', 'Descartar cambios sin preparar…')}</Button>}
 
@@ -451,7 +451,7 @@ function RepositoryPanel({ conversationId, active }: { conversationId: string; a
                     aria-label={amendLabel} title={amendLabel}
                     disabled={locked || !details?.head || !commitMessage.trim() || !!details?.conflicts.length || (!!details?.operation && details.operation !== 'rebase')}
                     onClick={async () => {
-                      if (await confirm(t('Replace the current commit with the staged content and this message? Published hashes change. A recovery branch is created.', '¿Sustituir el commit actual con el contenido preparado y este mensaje? Cambian los hashes publicados. Se crea una rama de recuperación.')))
+                      if (await confirm(t('Replace the current commit with the staged content and this message? Published hashes change. A recovery branch is created.', '¿Sustituir el commit actual con el contenido preparado y este mensaje? Cambian los hashes publicados. Se crea una rama de recuperación.'), t('Amend commit', 'Modificar commit')))
                         void act({ action: 'amend', head: details!.head, message: commitMessage })
                     }}><Pencil size={16} aria-hidden="true" /><span className="git-action-label">{amendLabel}</span></Button>
                   <Button

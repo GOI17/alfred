@@ -1,6 +1,8 @@
 import { applyStateDelta, type StateDelta } from '../../shared/state-delta'
 import { useCallback, useEffect, useState } from 'react'
 import type { PublicState } from '../../shared/contracts'
+import { retainModelCatalogs } from './model-catalog'
+import { retainWorktreeCatalogs } from './worktree-catalog'
 import { api } from './api'
 import { useCompletionReading } from './agent-completion'
 
@@ -13,11 +15,13 @@ export function useWorkspace() {
   useCompletionReading(state!, connected && !!state)
   const refresh = useCallback(async () => {
     const next = await api<PublicState>('/state')
+    retainModelCatalogs(next)
+    retainWorktreeCatalogs(next)
     setState(next)
     setAuthenticated(true)
   }, [])
   useEffect(() => {
-    void refresh().catch(() => setAuthenticated(false))
+    void refresh().catch(() => { retainModelCatalogs(); retainWorktreeCatalogs(); setAuthenticated(false) })
   }, [refresh])
   useEffect(() => {
     if (!authenticated) return
@@ -27,6 +31,8 @@ export function useWorkspace() {
     events.addEventListener('state', (event) => {
       current = JSON.parse(event.data) as PublicState
       revision = Number(event.lastEventId)
+      retainModelCatalogs(current)
+      retainWorktreeCatalogs(current)
       setState(current)
       setConnected(true)
     })
@@ -42,6 +48,8 @@ export function useWorkspace() {
       revision = patch.revision
       if (patch.delta) {
         current = applyStateDelta(current, patch.delta)
+        if ('value' in patch.delta || ('fields' in patch.delta && (patch.delta.fields.providers || patch.delta.fields.chatgpt))) retainModelCatalogs(current)
+        if ('value' in patch.delta || ('fields' in patch.delta && (patch.delta.fields.projects || patch.delta.fields.worktreeVersion))) retainWorktreeCatalogs(current)
         setState(current)
       }
       setConnected(true)

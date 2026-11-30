@@ -6,7 +6,7 @@
 .file-viewer-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .file-viewer nav { box-sizing: border-box; width: max-content; min-width: min(120px, 45%); max-width: 45%; flex: 0 0 auto; overflow: auto; border-right: 1px solid var(--border); }
 .file-tree { list-style: none; margin: 0; padding: var(--ds-space-050, 4px) 0 var(--ds-space-050, 4px) 10px; font-size: 12px; }
-.file-tree button { display: block; border: 0; background: transparent; color: inherit; text-align: left; padding: 5px; white-space: nowrap; cursor: pointer; }
+.file-tree button { display: flex; align-items: center; gap: var(--ds-space-050, 4px); border: 0; background: transparent; color: inherit; text-align: left; padding: 5px; white-space: nowrap; cursor: pointer; }
 .file-tree button:hover { background: var(--accent); }
 .file-tree button[aria-current='true'] { background: var(--accent); color: var(--accent-foreground); font-weight: 600; box-shadow: inset 2px 0 0 currentColor; }
 .file-tree button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

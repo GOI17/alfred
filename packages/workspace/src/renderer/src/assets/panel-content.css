@@ -48,6 +48,11 @@
   border-top: 1px solid var(--border);
 }
 
+/* Only the tab bar takes up space while the terminal sessions are hidden. */
+.terminal-dock[data-minimized='true'] {
+  flex: 0 0 auto;
+}
+
 .tool-workspace[data-maximized='terminal'] > .terminal-dock,
 .tool-workspace[data-maximized='browser'] .tool-side-dock,
 .tool-workspace[data-maximized='git'] .tool-side-dock {
@@ -55,6 +60,7 @@
 }
 
 .tool-dock-heading {
+  --dock-control-size: 36px;
   display: flex;
   align-items: center;
   gap: var(--ds-space-075, 6px);
@@ -68,12 +74,25 @@
 .tool-dock-actions {
   display: flex;
   align-items: center;
+  gap: var(--ds-space-075, 6px);
   flex-shrink: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
+}
+
+.tool-dock-heading button[data-alfred-button='icon'] {
+  flex: 0 0 auto;
+  width: var(--dock-control-size);
+  min-width: var(--dock-control-size);
+  height: var(--dock-control-size);
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  .tool-dock-heading { --dock-control-size: var(--control-touch); }
 }
 
 .tool-tabs {
   display: flex;
+  gap: var(--ds-space-100, 8px);
   flex-shrink: 0;
   min-width: 0;
   overflow-x: auto;
@@ -86,7 +105,12 @@
 .terminal-tab {
   display: flex;
   align-items: center;
+  gap: var(--ds-space-075, 6px);
   flex-shrink: 0;
+}
+
+.terminal-tab > [role='tab'] {
+  min-height: var(--dock-control-size);
 }
 
 .tool-tabs button {

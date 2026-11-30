@@ -1,3 +1,4 @@
+import { ArrowUp, ArrowDown } from './components/ui/icon'
 import { Select } from './components/ui/input'
 import { useGitDialog } from './git-dialog'
 import { useState } from 'react'
@@ -45,11 +46,11 @@ export function GitRebase({ endpoint, base, locked, act }: {
           const action = value
           setPlan(previous => previous && ({ ...previous, rows: previous.rows.map(value => value.hash === row.hash ? { ...value, action } : value) }))
         }}>{['pick', 'edit', 'squash', 'fixup', 'drop'].map(action => <option key={action}>{action}</option>)}</Select>
-        <Button size="small" disabled={locked || index === 0} aria-label={t('Move up', 'Subir')} onClick={() => move(index, -1)}>↑</Button>
-        <Button size="small" disabled={locked || index === plan.rows.length - 1} aria-label={t('Move down', 'Bajar')} onClick={() => move(index, 1)}>↓</Button>
+        <Button size="small" disabled={locked || index === 0} aria-label={t('Move up', 'Subir')} onClick={() => move(index, -1)}><ArrowUp size={14} /></Button>
+        <Button size="small" disabled={locked || index === plan.rows.length - 1} aria-label={t('Move down', 'Bajar')} onClick={() => move(index, 1)}><ArrowDown size={14} /></Button>
       </div>)}
       <Button disabled={locked || loading} onClick={async () => {
-        if (await confirm(t('Rewrite these commits? Published hashes will change. Coordinate with collaborators before pushing. Dropped commits remain on the recovery branch.', '¿Reescribir estos commits? Cambiarán los hashes publicados. Coordina con tus colaboradores antes de subirlos. Los commits descartados permanecen en la rama de recuperación.')))
+        if (await confirm(t('Rewrite these commits? Published hashes will change. Coordinate with collaborators before pushing. Dropped commits remain on the recovery branch.', '¿Reescribir estos commits? Cambiarán los hashes publicados. Coordina con tus colaboradores antes de subirlos. Los commits descartados permanecen en la rama de recuperación.'), t('Rewrite commits', 'Reescribir commits')))
           void act({ action: 'rebase-apply', head: plan.head, base: plan.base, plan: JSON.stringify(plan.rows.map(({ hash, action }) => ({ hash, action }))) })
       }}>{t('Apply reviewed plan…', 'Aplicar plan revisado…')}</Button>
     </>}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
 import { liveRefresh } from './live-refresh'
-import { ArrowLeft, FileDiff, Minus, Plus, Undo2, X } from 'lucide-react'
+import { ArrowLeft, FileDiff, Minus, Plus, Undo2, X } from './components/ui/icon'
 import type { GitHistory } from '../../shared/contracts'
 import { Button } from './components/ui/button'
 import { useUI } from './ui-preferences'

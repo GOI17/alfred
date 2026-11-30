@@ -20,6 +20,8 @@ test('composer only highlights the focused control', async ({ page }) => {
 test('preview is keyboard accessible and narrow panels retain drafts without document overflow', async ({ page }) => {
   const input = page.getByRole('textbox', { name: 'Mensaje para Alfred' })
   await input.fill('Borrador que debe conservarse al cambiar el tamaño del panel.')
+  const request = page.getByRole('region', { name: 'Revisar cambios' })
+  await expect(request.getByTestId('approval-section-message').getByRole('heading', { name: 'Revisar cambios' })).toBeVisible()
   await page.locator('summary').focus()
   await page.keyboard.press('Enter')
   const preview = page.getByRole('region', { name: 'Contenido propuesto', exact: true })
@@ -55,9 +57,9 @@ for (const accepted of [true, false]) test(`decision ${accepted} references the 
     requests.push(route.request().postDataJSON())
     await route.fulfill({ json: {} })
   })
-  await page.getByRole('button', { name: accepted ? 'Guardar archivo' : 'Rechazar', exact: true }).click()
+  await page.getByRole('button', { name: accepted ? 'Aprobar escritura' : 'Rechazar', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Decisión recibida.')
-  await expect(page.getByRole('button', { name: 'Guardar archivo', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Aprobar escritura', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Rechazar', exact: true })).toBeDisabled()
   expect(requests).toEqual([{ approvalId: 'exact-operation', accepted }])
 })
@@ -65,9 +67,9 @@ for (const accepted of [true, false]) test(`decision ${accepted} references the 
 test('uncertain decision is not retried or reported as successful', async ({ page }) => {
   let requests = 0
   await page.route('**/api/conversations/fixture/approval', async route => { requests++; await route.abort() })
-  await page.getByRole('button', { name: 'Guardar archivo', exact: true }).click()
+  await page.getByRole('button', { name: 'Aprobar escritura', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('No se pudo confirmar la recepción.')
   await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Guardar archivo', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Aprobar escritura', exact: true })).toBeDisabled()
   expect(requests).toBe(1)
 })

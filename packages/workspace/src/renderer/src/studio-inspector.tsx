@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Activity, Atom, ChevronRight, FileDiff, FileText, FolderOpen, Globe, Link2, MoreHorizontal, Orbit, PanelRightClose, PanelRightOpen, Plus, Shapes, Sparkles, Star } from 'lucide-react'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { Activity, Atom, ChevronRight, FileDiff, FileText, FolderOpen, Globe, Link2, Ellipsis, Orbit, PanelRight, Plus, Shapes, Sparkles, Star } from './components/ui/icon'
 import type { AgentState, Conversation, Project } from '../../shared/contracts'
 import { api, errorMessage } from './api'
+import { AttachmentPreview } from './message-attachments'
+import type { Attachment } from '../../shared/attachments'
 import { openWorkspaceFile } from './open-file'
 import { conversationResources, type ConversationResource } from './conversation-resources'
 import { HARNESS_STALE_MS } from './subagents-panel'
@@ -14,15 +16,17 @@ function agentColor(id: string) {
   return [...id].reduce((value, character) => (value * 31 + character.charCodeAt(0)) >>> 0, 0) % agentIcons.length
 }
 
-export function StudioInspector({ conversation, agent, project, open, onToggle, onAttach, onOpenGit }: {
-  conversation: Conversation; agent?: AgentState; project?: Project; open: boolean
+export function StudioInspector({ conversation, agent, project, workspaceName, open, onToggle, onAttach, onOpenGit }: {
+  conversation: Conversation; agent?: AgentState; project?: Project; workspaceName?: string; open: boolean
   onToggle: () => void; onAttach: () => void; onOpenGit?: () => void
 }) {
   const { t, language } = useUI()
+  const [preview, setPreview] = useState<Attachment | null>(null)
   const [error, setError] = useState('')
   const [opening, setOpening] = useState(false)
   const [allOutputs, setAllOutputs] = useState(false)
   const [allSources, setAllSources] = useState(false)
+  const extraSourcesId = useId()
   const [now, setNow] = useState(() => Date.now())
   const projections = conversation.subagents || []
   useEffect(() => {
@@ -35,7 +39,14 @@ export function StudioInspector({ conversation, agent, project, open, onToggle, 
   const notes = conversation.messages.flatMap((message) => message.notes.map((text, index) => ({ text, key: `${message.id}:${index}` }))).slice(-30).reverse()
   const agents = projections.flatMap((projection) => projection.agents.map((item) => ({ ...item, projection })))
   const folder = conversation.workspacePath.split(/[\\/]/).filter(Boolean).at(-1) || conversation.workspacePath
-  const title = project?.path === conversation.workspacePath ? project.name : `Worktree · ${folder}`
+  const isWorkspace = !!conversation.workspaceGroupId
+  const title = isWorkspace ? workspaceName || t('Workspace', 'Workspace') : project?.path === conversation.workspacePath ? project.name : `Worktree · ${folder}`
+  const folderLabel = isWorkspace ? t('Browse workspace files', 'Explorar archivos del workspace') : t('Open workspace folder', 'Abrir carpeta del espacio')
+  const folderHint = isWorkspace ? undefined : conversation.workspacePath
+  function openFolder() {
+    if (isWorkspace) openWorkspaceFile(conversation.id, '')
+    else void reveal('.')
+  }
   async function reveal(path: string) {
     if (opening) return
     setOpening(true); setError('')
@@ -50,25 +61,32 @@ export function StudioInspector({ conversation, agent, project, open, onToggle, 
       ? <a key={item.target} className="inspector-row inspector-resource" href={item.target} target="_blank" rel="noreferrer" title={item.target}>{content}</a>
       : <button key={item.target} type="button" className="inspector-row inspector-resource" onClick={() => openWorkspaceFile(conversation.id, item.target)} title={item.target}>{content}</button>
   }
+  function attachment(file: Attachment & { key: string }) {
+    return <button key={file.key} type="button" className="inspector-row inspector-resource" aria-haspopup="dialog"
+      aria-label={`${t('Preview', 'Ver')}: ${file.name}`} onClick={event => {
+        event.currentTarget.focus({ preventScroll: true })
+        setPreview(file)
+      }}><FileText size={16} aria-hidden="true" /><span>{file.name}</span></button>
+  }
   return <aside className="studio-inspector" aria-label={t('Changes and activity', 'Cambios y actividad')}>
     <div className="studio-inspector-card">
-      {!open ? <button type="button" className="inspector-icon-button" aria-label={t('Show changes and activity', 'Mostrar cambios y actividad')} aria-expanded={false} onClick={onToggle}><PanelRightOpen size={18} /></button> : <>
+      {!open ? <button type="button" className="inspector-icon-button" aria-label={t('Show changes and activity', 'Mostrar cambios y actividad')} aria-expanded={false} onClick={onToggle}><PanelRight size={18} /></button> : <>
         <header className="inspector-heading">
-          <span title={conversation.workspacePath}>{title}</span>
+          <span title={folderHint}>{title}</span>
           <details className="inspector-menu" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() } }}>
-            <summary className="inspector-icon-button" aria-label={t('Workspace options', 'Opciones del espacio')}><MoreHorizontal size={18} /></summary>
+            <summary className="inspector-icon-button" aria-label={t('Workspace options', 'Opciones del espacio')}><Ellipsis size={18} /></summary>
             <div className="inspector-menu-content">
-              <button type="button" onClick={onToggle}><PanelRightClose size={15} />{t('Collapse panel', 'Contraer panel')}</button>
-              <button type="button" disabled={opening} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void reveal('.') }}><FolderOpen size={15} />{t('Open workspace folder', 'Abrir carpeta del espacio')}</button>
+              <button type="button" onClick={onToggle}><PanelRight size={15} />{t('Collapse panel', 'Contraer panel')}</button>
+              <button type="button" disabled={opening} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); openFolder() }}><FolderOpen size={15} />{folderLabel}</button>
             </div>
           </details>
         </header>
         <div className="inspector-changes">
-          <button type="button" className="inspector-row" disabled={!onOpenGit} onClick={onOpenGit} title={onOpenGit ? t('Open Git changes', 'Abrir cambios de Git') : t('Git is unavailable for this workspace', 'Git no está disponible en este espacio')}>
+          {!isWorkspace && <button type="button" className="inspector-row" disabled={!onOpenGit} onClick={onOpenGit} title={onOpenGit ? t('Open Git changes', 'Abrir cambios de Git') : t('Git is unavailable for this workspace', 'Git no está disponible en este espacio')}>
             <FileDiff size={16} aria-hidden="true" /><span>{t('Changes', 'Cambios')}</span>
             {project?.kind === 'git' && <GitIndicator key={conversation.id} id={conversation.id} />}
             <ChevronRight size={14} className="inspector-row-arrow" aria-hidden="true" />
-          </button>
+          </button>}
           {agent?.approval && <details className="inspector-approval">
             <summary><span className="inspector-pending-dot" />{t('Pending approval', 'Aprobación pendiente')}<ChevronRight size={13} /></summary>
             <p>{agent.approval.path}</p><p className="inspector-empty">{t('Review and approve in the conversation.', 'Revisa y aprueba en la conversación.')}</p>
@@ -101,21 +119,27 @@ export function StudioInspector({ conversation, agent, project, open, onToggle, 
         </section>
         <section className="inspector-section" aria-label={t('Sources', 'Fuentes')}>
           <h2>{t('Sources', 'Fuentes')}<button type="button" className="inspector-icon-button" onClick={onAttach} aria-label={t('Attach a source', 'Adjuntar una fuente')} title={t('Attach a file to your next message', 'Adjuntar un archivo al próximo mensaje')}><Plus size={17} /></button></h2>
-          <button type="button" className="inspector-row inspector-resource" aria-label={`${t('Open workspace folder', 'Abrir carpeta del espacio')}: ${project?.name || folder}`} title={conversation.workspacePath} disabled={opening} onClick={() => void reveal('.')}><FolderOpen size={16} aria-hidden="true" /><span>{project?.name || folder}</span></button>
+          <button type="button" className="inspector-row inspector-resource" aria-label={isWorkspace ? folderLabel : `${folderLabel}: ${project?.name || folder}`} title={folderHint} disabled={opening} onClick={openFolder}><FolderOpen size={16} aria-hidden="true" /><span>{isWorkspace ? t('Workspace files', 'Archivos del workspace') : project?.name || folder}</span></button>
           {resources.sources.slice(0, 3).map(resource)}
-          {attachments.slice(0, 3).map((file) => <a key={file.key} className="inspector-row inspector-resource" href={`data:${file.mediaType};base64,${file.data}`} download={file.name} title={file.name}><FileText size={16} aria-hidden="true" /><span>{file.name}</span></a>)}
-          {(resources.sources.length > 3 || attachments.length > 3) && <details className="inspector-more" open={allSources} onToggle={(event) => setAllSources(event.currentTarget.open)}><summary><Link2 size={16} />{allSources ? t('View less', 'Ver menos') : t('View all', 'Ver todas')}</summary>
-            {resources.sources.slice(3).map(resource)}
-            {attachments.slice(3).map((file) => <a key={file.key} className="inspector-row inspector-resource" href={`data:${file.mediaType};base64,${file.data}`} download={file.name}><FileText size={16} /><span>{file.name}</span></a>)}
-          </details>}
+          {attachments.slice(0, 3).map(attachment)}
+          {(resources.sources.length > 3 || attachments.length > 3) && <>
+            <button type="button" className="inspector-row inspector-resource" aria-expanded={allSources} aria-controls={extraSourcesId} onClick={() => setAllSources(value => !value)}>
+              <Link2 size={16} aria-hidden="true" /><span>{allSources ? t('View less', 'Ver menos') : t('View all', 'Ver todas')}</span>
+            </button>
+            <div id={extraSourcesId} hidden={!allSources}>
+              {resources.sources.slice(3).map(resource)}
+              {attachments.slice(3).map(attachment)}
+            </div>
+          </>}
         </section>
         <details className="inspector-activity">
           <summary className="inspector-row"><Activity size={16} aria-hidden="true" /><span>{t('Activity', 'Actividad')}</span><span className="inspector-count">{notes.length}</span><ChevronRight size={13} className="inspector-row-arrow" aria-hidden="true" /></summary>
-          {notes.length ? <ol>{notes.map((note) => <li key={note.key} title={note.text}>{note.text}</li>)}</ol> : <p className="inspector-empty">{t('No activity recorded yet.', 'Todavía no hay actividad registrada.')}</p>}
+          {notes.length ? <ol>{notes.map((note) => <li key={note.key}>{note.text}</li>)}</ol> : <p className="inspector-empty">{t('No activity recorded yet.', 'Todavía no hay actividad registrada.')}</p>}
         </details>
         {error && <p role="alert" className="error-text inspector-error">{error}</p>}
       </>}
     </div>
+    {preview && <AttachmentPreview file={preview} onClose={() => setPreview(null)} />}
   </aside>
 }
 

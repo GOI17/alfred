@@ -35,11 +35,28 @@ test('confirmation starts on cancel and dismissal never authorizes', async ({ pa
   await page.keyboard.press('Enter')
   await expect(page.getByRole('button', { name: 'Cancelar', exact: true })).toBeFocused()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('status')).toHaveText('Cancelado')
+  await expect(page.getByTestId('action-result')).toHaveText('Cancelado')
   await expect(opener).toBeFocused()
   await page.keyboard.press('Enter')
-  await page.getByRole('button', { name: 'Confirmar', exact: true }).click()
-  await expect(page.getByRole('status')).toHaveText('Confirmado')
+  const dialog = page.getByRole('dialog')
+  const confirm = dialog.getByRole('button', { name: 'Confirmar', exact: true })
+  const cancel = dialog.getByRole('button', { name: 'Cancelar', exact: true })
+  const enterIcon = confirm.locator('kbd[title="Enter"] [data-workspace-icon]')
+  const backspaceIcon = cancel.locator('kbd[title="Backspace"] [data-workspace-icon]')
+  for (const icon of [enterIcon, backspaceIcon]) {
+    await expect(icon).toHaveAttribute('aria-hidden', 'true')
+    await expect(icon.locator('svg')).toBeVisible()
+  }
+  await dialog.getByRole('heading').focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Backspace')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId('action-result')).toHaveText('Cancelado')
+  await expect(opener).toBeFocused()
+  await page.keyboard.press('Enter')
+  await confirm.press('Enter')
+  await expect(page.getByTestId('action-result')).toHaveText('Confirmado')
   await expect(opener).toBeFocused()
   await expect(page.getByRole('button', { name: 'No disponible' })).toBeDisabled()
 })
@@ -99,6 +116,10 @@ for (const theme of ['light', 'dark'] as const) {
         ['--focus-ring', '--surface-muted', 3], ['--control-border', '--surface', 3],
         ['--control-border', '--surface-muted', 3], ['--focus-ring-inverse', '--sidebar', 3],
         ['--terminal-focus-ring', '--terminal', 3],
+        ['--muted', '--alfred-raised', 4.5], ['--foreground', '--accent', 4.5],
+        ['--focus-ring', '--alfred-raised', 3], ['--primary', '--accent', 3],
+        ['--primary-foreground', '--alfred-indigo-hover', 4.5],
+        ['--primary-foreground', '--alfred-indigo-pressed', 4.5],
       ]
       return pairs.map(([foreground, background, minimum]) => {
         const a = luminance(foreground), b = luminance(background)
@@ -110,17 +131,23 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 
-test('Atlassian themes supply semantic aliases and follow system changes', async ({ page }) => {
+test('Alfred surfaces and primary buttons follow the system theme while retaining Atlassian semantics', async ({ page }) => {
+  const save = page.getByRole('button', { name: 'Guardar la configuración de este espacio' })
   for (const theme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: theme })
     await expect(page.locator('html')).toHaveAttribute('data-color-mode', theme)
     const tokens = await page.evaluate(() => {
       const style = getComputedStyle(document.documentElement)
-      return ['--surface', '--ds-surface', '--primary', '--ds-background-brand-bold'].map(name => style.getPropertyValue(name).trim())
+      const get = (name: string) => style.getPropertyValue(name).trim()
+      return { frame: get('--sidebar'), canvas: get('--surface'), raised: get('--alfred-raised'), danger: get('--danger'), atlaskitDanger: get('--ds-text-danger') }
     })
-    expect(tokens[1]).not.toBe('')
-    expect(tokens[0]).toBe(tokens[1])
-    expect(tokens[2]).toBe(tokens[3])
+    expect(new Set([tokens.frame, tokens.canvas, tokens.raised]).size).toBe(3)
+    expect(tokens.atlaskitDanger).not.toBe('')
+    expect(tokens.danger).toBe(tokens.atlaskitDanger)
+    await page.getByRole('button', { name: 'Abrir diálogo' }).click()
+    await expect(save).toHaveCSS('background-color', theme === 'dark' ? 'rgb(166, 155, 255)' : 'rgb(80, 72, 213)')
+    await expect(save).toHaveCSS('color', theme === 'dark' ? 'rgb(21, 18, 34)' : 'rgb(255, 255, 255)')
+    await page.keyboard.press('Escape')
   }
 })
 
@@ -132,7 +159,7 @@ test('official select handles keyboard selection without dismissing its modal', 
   await select.focus()
   await page.keyboard.press('ArrowDown')
   await page.getByRole('option', { name: 'Remoto', exact: true }).click()
-  await expect(page.locator('.ads-select')).toContainText('Remoto')
+  await expect(page.getByRole('dialog').locator('.ads-select')).toContainText('Remoto')
   await expect(page.getByRole('dialog')).toBeVisible()
   await expect(select).toBeFocused()
   await page.keyboard.press('Escape')
@@ -146,10 +173,10 @@ test('official project menu dismisses without action and selects explicitly', as
   await expect(page.getByRole('menuitem', { name: 'Eliminar proyecto' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(opener).toBeFocused()
-  await expect(page.getByRole('status')).toHaveText('Sin cambios')
+  await expect(page.getByTestId('action-result')).toHaveText('Sin cambios')
   await opener.click()
   await page.getByRole('menuitem', { name: 'Eliminar proyecto' }).click()
-  await expect(page.getByRole('status')).toHaveText('Solicitud de eliminación')
+  await expect(page.getByTestId('action-result')).toHaveText('Solicitud de eliminación')
 })
 
 for (const opener of ['Abrir diálogo', 'Acción sensible']) {
@@ -235,10 +262,10 @@ test('chat column picker stays within its icon target and selects an exact chat'
   await expect(page.getByRole('menuitem', { name: 'Segundo chat' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(enabled).toBeFocused()
-  await expect(page.getByRole('status')).toHaveText('Sin cambios')
+  await expect(page.getByTestId('action-result')).toHaveText('Sin cambios')
   await enabled.click()
   await page.getByRole('menuitem', { name: 'Segundo chat' }).click()
-  await expect(page.getByRole('status')).toHaveText('chat-2')
+  await expect(page.getByTestId('action-result')).toHaveText('chat-2')
   await expect(page.getByRole('menuitem')).toHaveCount(0)
 })
 
@@ -292,4 +319,73 @@ test('settings columns scroll independently on desktop and reflow on mobile', as
     await content.getByRole('button').focus()
     await expect(content.getByRole('button')).toBeInViewport()
   }
+})
+
+
+test('centered dialog confirms with Enter but preserves multiline editing', async ({ page }) => {
+  await page.getByRole('button', { name: 'Abrir diálogo' }).click()
+  const dialog = page.getByRole('dialog')
+  const position = await dialog.evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return [Math.abs(x + width / 2 - innerWidth / 2), Math.abs(y + height / 2 - innerHeight / 2)]
+  })
+  for (const offset of position) expect(offset).toBeLessThanOrEqual(1)
+  const confirm = dialog.getByRole('button', { name: 'Guardar la configuración de este espacio' })
+  await expect(confirm).toHaveAttribute('aria-keyshortcuts', 'Enter')
+  const cancel = dialog.getByRole('button', { name: 'Cancelar sin guardar los cambios', exact: true })
+  const enterIcon = confirm.locator('kbd[title="Enter"] [data-workspace-icon]')
+  const backspaceIcon = cancel.locator('kbd[title="Backspace"] [data-workspace-icon]')
+  for (const icon of [enterIcon, backspaceIcon]) {
+    await expect(icon).toHaveAttribute('aria-hidden', 'true')
+    await expect(icon.locator('svg')).toBeVisible()
+  }
+  await expect(confirm.locator('kbd')).toHaveText('')
+  const notes = dialog.getByRole('textbox', { name: 'Notas' })
+  await notes.fill('Primera línea')
+  await notes.press('End')
+  await notes.press('Enter')
+  await expect(notes).toHaveValue('Primera línea\n')
+  await dialog.getByRole('textbox', { name: 'Nombre' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+})
+
+
+test('Backspace cancels without interfering with text editing', async ({ page }) => {
+  const opener = page.getByRole('button', { name: 'Abrir diálogo' })
+  await opener.click()
+  const dialog = page.getByRole('dialog')
+  const cancel = dialog.getByRole('button', { name: 'Cancelar sin guardar los cambios', exact: true })
+  await expect(cancel).toHaveAttribute('aria-keyshortcuts', 'Backspace')
+  await expect(cancel.locator('kbd[title="Backspace"] svg')).toBeVisible()
+  await expect(cancel.locator('kbd')).toHaveText('')
+  for (const name of ['Nombre', 'Notas']) {
+    const field = dialog.getByRole('textbox', { name })
+    await field.fill('Prueba!')
+    await field.press('End')
+    await field.press('Backspace')
+    await expect(field).toHaveValue('Prueba')
+  }
+  await dialog.getByRole('heading').focus()
+  await page.keyboard.press('Backspace')
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
+test('Git confirmation names the action and does not accept Enter without focus', async ({ page }) => {
+  const trigger = page.getByRole('button', { name: 'Descartar cambios de prueba' })
+  const dialog = page.getByRole('dialog', { name: 'Confirmar acción' })
+  await trigger.press('Enter')
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('action-result')).toHaveText('Git cancelado')
+  await expect(trigger).toBeFocused()
+  await trigger.press('Enter')
+  await dialog.getByRole('heading').press('Enter')
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Backspace')
+  await expect(dialog).toHaveCount(0)
+  await trigger.press('Enter')
+  await dialog.getByRole('button', { name: 'Descartar cambios' }).press('Enter')
+  await expect(page.getByTestId('action-result')).toHaveText('Cambios descartados')
 })

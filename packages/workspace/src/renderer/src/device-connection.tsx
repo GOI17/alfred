@@ -1,7 +1,7 @@
 import { useTunnelStatus, type TunnelStatus } from './use-tunnel-status'
 import { lazy, Suspense, useEffect, useState } from 'react'
 const QRCodeSVG = lazy(() => import('qrcode.react').then(module => ({ default: module.QRCodeSVG })))
-import { ArrowUpRight, ScanQrCode, Copy } from 'lucide-react'
+import { ArrowUpRight, ScanQrCode, Copy } from './components/ui/icon'
 import { api, errorMessage } from './api'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
@@ -179,14 +179,14 @@ export function PhoneDialog({ onClose }: { onClose: () => void }) {
             </label>
           )}
           <div className="dialog-actions">
-            {['stopped', 'error'].includes(tunnel.state) && <Button disabled={busy || !confirmed || !['stopped', 'error'].includes(tunnel.state)} onClick={() => void change(true)}>Connect phone</Button>}
-            <Button variant="secondary" disabled={busy || ['stopped', 'stopping'].includes(tunnel.state)} onClick={() => void change(false)}>Disconnect</Button>
+            {['stopped', 'error'].includes(tunnel.state) && <Button confirmOnFocus disabled={busy || !confirmed || !['stopped', 'error'].includes(tunnel.state)} onClick={() => void change(true)}>Connect phone</Button>}
+            <Button confirmOnFocus variant="secondary" disabled={busy || ['stopped', 'stopping'].includes(tunnel.state)} onClick={() => void change(false)}>Disconnect</Button>
           </div>
           <p className="field-note">If the connection fails, disconnect before trying again. Disconnecting from your phone will end remote access.</p>
         </>
       )}
       {(error || tunnel?.error) && <p className="error-text" role="alert">{error || tunnel?.error}</p>}
-      <div className="dialog-actions"><Button onClick={onClose}>Close</Button></div>
+      <div className="dialog-actions"><Button cancelAction onClick={onClose}>Close</Button></div>
     </Dialog>
   )
 }

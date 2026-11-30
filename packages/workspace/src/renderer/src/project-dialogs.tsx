@@ -1,3 +1,4 @@
+import { ExternalLink } from './components/ui/icon'
 import { providerNames } from './provider-names'
 import { CopilotSettings } from './copilot-settings'
 import { useEffect, useState } from 'react'
@@ -58,8 +59,8 @@ export function WorktreeDialog({ project, onClose, onAdded }: {
       </div>
       {error && <p role="alert" className="error-text">{error}</p>}
       <div className="dialog-actions">
-        <Button variant="ghost" onClick={onClose}>{t('Cancel', 'Cancelar')}</Button>
-        <Button type="submit" disabled={busy || loading || !destination.trim()}>{busy ? t('Creating…', 'Creando…') : t('Create worktree', 'Crear worktree')}</Button>
+        <Button cancelAction variant="ghost" onClick={onClose}>{t('Cancel', 'Cancelar')}</Button>
+        <Button defaultAction type="submit" disabled={busy || loading || !destination.trim()}>{busy ? t('Creating…', 'Creando…') : t('Create worktree', 'Crear worktree')}</Button>
       </div>
     </form>
   </Dialog>
@@ -99,7 +100,7 @@ export function SettingsDialog({ state, onClose }: { state: PublicState; onClose
       </Select></label>
       <label>{t('Model ID', 'ID del modelo')}<Input required value={model} onChange={(event) => setModel(event.target.value)} placeholder={t('Model available in your account', 'Modelo disponible en tu cuenta')} /></label>
       <label>{t('API key', 'Clave API')}<Input required type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" placeholder={t('Paste your API key', 'Pega tu clave API')} /></label>
-      <a className="text-link" href={providerLinks[provider]} target="_blank" rel="noreferrer">{t('Get an API key from', 'Obtener una clave API de')} {providerNames[provider]} ↗</a>
+      <a className="text-link" href={providerLinks[provider]} target="_blank" rel="noreferrer">{t('Get an API key from', 'Obtener una clave API de')} {providerNames[provider]} <ExternalLink size={12} /></a>
       <p className="field-note">{t('API key usage is billed to your provider account, separately from your ChatGPT.', 'El uso de la clave API se factura en tu cuenta del proveedor, por separado de ChatGPT.')}</p>
       {error && <p role="alert" className="error-text">{error}</p>}
       {saved && <p role="status">{t('Connection saved. It will be verified when you send your first message.', 'Conexión guardada. Se verificará al enviar tu primer mensaje.')}</p>}

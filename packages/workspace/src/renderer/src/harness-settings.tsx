@@ -1,3 +1,4 @@
+import { DisclosureChevron } from './components/ui/icon'
 import { useEffect, useState } from 'react'
 import type { Conversation } from '../../shared/contracts'
 import type { AgentAccess } from '../../shared/agent-access'
@@ -89,7 +90,7 @@ export function HarnessSettings({ conversation }: { conversation: Conversation }
       </div>
     </li>)}</ul>
     {active && conversation.harness?.agent && <Button variant="ghost" disabled={busy} onClick={() => void act(() => select({ id: harness, instructions: conversation.harness?.instructions ?? true }))}>{t('Clear agent prompt', 'Quitar instrucciones del agente')}</Button>}
-    {!!catalog?.issues.length && <details className="harness-issues"><summary>{t('Discovery notices', 'Avisos de detección')} ({catalog.issues.length})</summary>{catalog.issues.map((issue, index) => <p key={index}><code>{issue.source}</code><br />{issue.message}</p>)}</details>}
+    {!!catalog?.issues.length && <details className="harness-issues"><summary className="workspace-disclosure"><DisclosureChevron />{t('Discovery notices', 'Avisos de detección')} ({catalog.issues.length})</summary>{catalog.issues.map((issue, index) => <p key={index}><code>{issue.source}</code><br />{issue.message}</p>)}</details>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert" className="error-text">{error}</p>}
     {preview && <Dialog open onClose={() => setPreview(undefined)} title={preview.resource.name} description={preview.resource.source}><pre className="harness-preview">{preview.content}</pre></Dialog>}
   </div>

@@ -65,7 +65,7 @@ function ConversationAccess({ conversationId }: { conversationId: string }) {
       setError(`Invalid configuration: ${errorMessage(error)}`)
       return
     }
-    if (!await confirm('Save agent access?\n\nThe current step will finish safely, then pending work will resume automatically with the new access. Explicitly stopped work stays paused. Completed actions are not undone. Terminal and MCP can access the host or external services; they are not sandboxed to the workspace. A stdio MCP starts a process even during tool discovery. Only authorize trusted servers.\n\nIn Full access, enabled terminal and authorized MCP servers connect and execute without prompting, including ask permissions. Explicit blocks are respected. Permissions persist for this conversation until revoked.')) return
+    if (!await confirm('Save agent access?\n\nThe current step will finish safely, then pending work will resume automatically with the new access. Explicitly stopped work stays paused. Completed actions are not undone. Terminal and MCP can access the host or external services; they are not sandboxed to the workspace. A stdio MCP starts a process even during tool discovery. Only authorize trusted servers.\n\nIn Full access, enabled terminal and authorized MCP servers connect and execute without prompting, including ask permissions. Explicit blocks are respected. Permissions persist for this conversation until revoked.', true)) return
     setSaving(true)
     try {
       await api(`/conversations/${conversationId}/agent-access`, { access: next, confirmed: true }, 'PUT')

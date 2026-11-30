@@ -1,6 +1,7 @@
+import { DisclosureChevron } from './components/ui/icon'
 import { useEffect, useState } from 'react'
 import { LinkButton } from '@atlaskit/button/new'
-import { ExternalLink, Maximize2, Minimize2, Minus } from 'lucide-react'
+import { ExternalLink, Maximize2, Minimize2, Minus } from './components/ui/icon'
 import type { PublicState } from '../../shared/contracts'
 import type { AiReview, ReviewItem, ReviewSection, WorktreePullRequest } from '../../shared/pull-request'
 import { api, errorMessage } from './api'
@@ -100,7 +101,7 @@ export function PullRequestPanel({ pr, projectId, path, close, providers }: { pr
       </div>
       {loadError ? <p role="alert">{loadError}</p> : !result ? <p role="status">{t('Loading…', 'Cargando…')}</p> : section === 'files' ? files.length ? files.map((file, i) => {
         const lines = file.trimEnd().split('\n')
-        return <details key={i}><summary>{lines[0].replace(/^diff --git .*? b\//, '')}</summary><pre>{lines.slice(1).join('\n')}</pre></details>
+        return <details key={i}><summary className="workspace-disclosure"><DisclosureChevron />{lines[0].replace(/^diff --git .*? b\//, '')}</summary><pre>{lines.slice(1).join('\n')}</pre></details>
       }) : <p>{t('No changed files.', 'Sin archivos cambiados.')}</p> : result.items?.length ? <ul className="review-items">{result.items.map((item, i) => <li key={i}><strong>{item.title}</strong><small>{item.detail}</small></li>)}</ul>
         : <p>{section === 'checks' ? t('No checks reported.', 'No se han registrado comprobaciones.') : t('No commits.', 'Sin commits.')}</p>}
       <fieldset disabled={aiBusy}><legend>{t('AI review', 'Revisión con IA')}</legend>

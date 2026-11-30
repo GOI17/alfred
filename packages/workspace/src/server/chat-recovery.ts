@@ -1,7 +1,36 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { streamText, stepCountIs, type LanguageModel, type ModelMessage, type LanguageModelUsage } from 'ai'
+import { claudeFamilyId, type ModelOptions } from '../shared/reasoning-effort.js'
 import type { workspaceTools } from './workspace-files.js'
+
+export function openAIOptions({ reasoningEffort, serviceTier }: ModelOptions = {}) {
+  return { openai: { store: false, ...(reasoningEffort ? { reasoningEffort, forceReasoning: true } : {}), ...(serviceTier ? { serviceTier } : {}) } }
+}
+
+// Use the SDK transport, not the connection name: proxy connections can
+// serve OpenAI, Claude and Gemini with different request formats.
+export function modelRequestOptions(model: LanguageModel, options: ModelOptions = {}): Pick<Parameters<typeof streamText>[0], 'reasoning' | 'providerOptions'> {
+  const sdk = typeof model === 'object' ? model.provider.split('.')[0] : undefined
+  const { reasoningEffort, serviceTier } = options
+  if (sdk === 'anthropic' && typeof model === 'object') {
+    // Copilot uses dotted IDs that the Anthropic SDK does not recognize as
+    // adaptive Claude 4.6 models. Keep the ID and supply the native options.
+    const adaptiveAlias = /^claude-(?:opus|sonnet)-4-6$/.test(claudeFamilyId(model.modelId)) && /-4\.6(?:-|$)/.test(model.modelId)
+    const adaptive = adaptiveAlias && reasoningEffort && reasoningEffort !== 'none'
+      ? { thinking: { type: 'adaptive' }, effort: reasoningEffort === 'minimal' ? 'low' : reasoningEffort === 'xhigh' ? 'max' : reasoningEffort }
+      : undefined
+    return {
+      ...(reasoningEffort && !adaptive ? { reasoning: reasoningEffort } : {}),
+      providerOptions: { anthropic: { ...adaptive, ...(serviceTier === 'fast' ? { speed: serviceTier } : {}) } },
+    }
+  }
+  if (sdk === 'google') return {
+    ...(reasoningEffort ? { reasoning: reasoningEffort } : {}),
+    ...(serviceTier === 'priority' ? { providerOptions: { google: { serviceTier } } } : {}),
+  }
+  return { providerOptions: openAIOptions(options) }
+}
 
 export function transientError(error: unknown, depth = 0): boolean {
   if (!error || typeof error !== 'object' || depth > 5) return false
@@ -16,6 +45,7 @@ export function transientError(error: unknown, depth = 0): boolean {
 /** Continue from completed steps, never replay a tool with an unknown outcome. */
 export async function generateWithRecovery(options: {
   model: LanguageModel
+  modelOptions?: ModelOptions
   messages: ModelMessage[]
   system: string
   tools: ReturnType<typeof workspaceTools> | Pick<ReturnType<typeof workspaceTools>, 'list_directory' | 'read_file'>
@@ -44,7 +74,7 @@ export async function generateWithRecovery(options: {
       const output = streamText({
         model: options.model, messages, system: options.system, tools: options.tools,
         abortSignal: options.signal, stopWhen: [stepCountIs(12), () => options.signal.aborted],
-        maxOutputTokens: 8192, maxRetries: 0, providerOptions: { openai: { store: false } },
+        maxOutputTokens: 8192, maxRetries: 0, ...modelRequestOptions(options.model, options.modelOptions),
         onStepFinish: async ({ response, usage }) => { completed = [...response.messages]; await options.usage?.(usage, `${attemptId}:${stepIndex++}`); await options.checkpoint?.([...messages, ...completed]) },
       })
       for await (const part of output.fullStream) {

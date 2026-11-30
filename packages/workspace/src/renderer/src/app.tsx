@@ -2,21 +2,22 @@ import type { SearchKind, SearchResult } from './workspace-search'
 import { requestMessageNavigation } from './search-message-navigation'
 import { layoutKey, stringList, usePersistentLayout } from './use-persistent-layout'
 import CommandPalette, { type WorkspaceCommand } from './command-palette'
-import { workspaceCommands } from './command-registry'
+import { OpenCommandPalette, workspaceCommands } from './command-registry'
 import { ChatHeaderTarget } from './chat-deck'
 import { PullRequestPanel, useActivePullRequest } from './pull-request-panel'
-import { ActivityCenter } from './activity-center'
 import { NotificationPreferences } from './notification-preferences'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { Search, Files, GitPullRequest, RefreshCw, ArrowUpRight, FolderPlus, GitBranch, Globe, Ellipsis, Menu, MessageSquare, Plus, Smartphone, TerminalSquare, Columns2, Sparkles, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { Search, Files, GitPullRequest, RefreshCw, ArrowUpRight, Folder, GitBranch, Globe, Ellipsis, Menu, MessageSquare, Plus, Smartphone, Terminal, Columns2, Sparkles, PanelLeftClose, PanelLeftOpen } from './components/ui/icon'
 import type { Conversation, Layout, Worktree } from '../../shared/contracts'
 import { panes } from '../../shared/contracts'
 import { api, errorMessage } from './api'
 import { liveRefresh } from './live-refresh'
 import { useWorkspace } from './use-workspace'
+import { useModelCatalogPrefetch } from './model-catalog'
 import { panelId } from './panel-id'
 import { onOpenWorkspaceFile, openWorkspaceFile } from './open-file'
 import { Sidebar } from './sidebar'
+import { readGroups, storeGroups, type ProjectGroup } from './project-groups'
 import { WorktreePicker } from './worktree-picker'
 import { PanelLayout, type ToolKind, type ToolVisibility } from './panel-layout'
 import { useProjectSelection } from './use-project-selection'
@@ -53,6 +54,14 @@ export function App() {
   const phoneLabel = tunnelError ? t('Could not verify the tunnel', 'No se pudo verificar el túnel') : !tunnel ? t('Checking phone connection…', 'Comprobando conexión móvil…') : tunnel.state === 'connected' ? t('Phone: tunnel connected', 'Móvil: túnel conectado') : tunnel.state === 'connecting' ? t('Phone: connecting…', 'Móvil: conectando…') : tunnel.state === 'stopping' ? t('Phone: disconnecting…', 'Móvil: desconectando…') : tunnel.state === 'error' ? t('Phone: connection error', 'Móvil: error de conexión') : tunnel.state === 'disabled' ? t('Set up phone connection', 'Configurar conexión móvil') : t('Connect phone', 'Conectar móvil')
   const [projectId, setProjectId] = useState(localStorage.getItem('alfred.project') || '')
   const [conversationId, setConversationId] = useState(localStorage.getItem('alfred.conversation') || '')
+  const [projectGroups, setProjectGroups] = useState(readGroups)
+  const [activeGroupId, setActiveGroupId] = useState(() => localStorage.getItem('alfred.activeProjectGroup') || '')
+  const activeGroup = projectGroups.find((group) => group.id === activeGroupId)
+  const groupMembers = state?.projects.filter((project) => activeGroup?.members.includes(project.id)) || []
+  // Keep chats reachable on browsers that do not have the local group definition.
+  const knownGroupId = useCallback((chat: Conversation) => projectGroups.find((group) => group.id === chat.workspaceGroupId)?.id, [projectGroups])
+  const isProjectChat = useCallback((chat: Conversation) => !knownGroupId(chat), [knownGroupId])
+  const inScope = useCallback((chat: Conversation) => knownGroupId(chat) === activeGroup?.id, [knownGroupId, activeGroup?.id])
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(localStorage.getItem('alfred.sidebarCollapsed') === 'true')
   const [compactSidebar, setCompactSidebar] = useState(() => matchMedia('(max-width: 1024px)').matches)
   const [compactSidebarCollapsed, setCompactSidebarCollapsed] = useState(true)
@@ -86,53 +95,111 @@ export function App() {
   const [worktreeError, setWorktreeError] = useState('')
   const [treeFailure, setTreeFailure] = useState<{ projectId: string; root: string; path: string; error: string }>()
   const repairLock = useRef(false)
-  const recallSpace = useSpaceMemory(state, projectId, conversationId, workspacePath)
+  const recallSpace = useSpaceMemory(state, projectId, conversationId, workspacePath, isProjectChat)
+  const [pins, setPins] = useState<string[]>(() => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem('alfred.pinnedConversations') || '[]')
+      return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
+    } catch { return [] }
+  })
+  const pinnedIds = useMemo(() => new Set(pins), [pins])
+  useEffect(() => {
+    try { localStorage.setItem('alfred.pinnedConversations', JSON.stringify(pins)) } catch { /* Pins still work for this session. */ }
+  }, [pins])
+  function togglePin(id: string) {
+    setPins((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
+  }
   const [focusedChatId, setFocusedChatId] = useState('')
-  const [savedFloatingIds, setFloatingIds] = usePersistentLayout<string[]>(layoutKey(projectId, workspacePath, 'floating'), [], stringList)
-  const floatingIds = useMemo(() => savedFloatingIds.filter((id) => state?.conversations.some((item) => item.id === id && item.projectId === projectId && item.workspacePath === workspacePath)), [savedFloatingIds, state?.conversations, projectId, workspacePath])
+  const inCanvas = useCallback((item: Conversation) => inScope(item) && (!!activeGroup || item.projectId === projectId && item.workspacePath === workspacePath), [inScope, activeGroup, projectId, workspacePath])
+  const deckConversations = useMemo(() => state?.conversations.filter((item) => inCanvas(item) || (
+    pinnedIds.has(item.id) && (knownGroupId(item) || state.projects.some((project) => project.id === item.projectId))
+  )) || [], [state, inCanvas, pinnedIds, knownGroupId])
+  const deckIds = useMemo(() => new Set(deckConversations.map((item) => item.id)), [deckConversations])
+  const [savedFloatingIds, setFloatingIds] = usePersistentLayout<string[]>(activeGroup ? layoutKey(activeGroup.id, '', 'floating') : layoutKey(projectId, workspacePath, 'floating'), [], stringList)
+  const floatingIds = useMemo(() => savedFloatingIds.filter((id) => deckIds.has(id)), [savedFloatingIds, deckIds])
   function selectSpace(id: string) {
+    setActiveGroupId('')
     const saved = recallSpace(id)
     setProjectId(id); setWorkspacePath(saved.workspacePath); setConversationId(saved.conversationId); setActivePane(''); setMobileOpen(false)
   }
-  const [dialog, setDialog] = useState<'worktree' | 'settings' | 'phone' | null>(null), [mobileOpen, setMobileOpen] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const [dialog, setDialog] = useState<'add-space' | 'worktree' | 'settings' | 'phone' | null>(null), [mobileOpen, setMobileOpen] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const { selecting, select } = useProjectSelection(async (item) => {
-    await refresh(); setProjectId(item.id); setWorkspacePath(item.path); setConversationId('')
+    await refresh(); setActiveGroupId(''); setProjectId(item.id); setWorkspacePath(item.path); setConversationId('')
   }, setError)
   function addProject() { setMobileOpen(false); void select() }
   const [activePane, setActivePane] = useState('')
   function openConversation(item: Conversation) {
-    setProjectId(item.projectId); setWorkspacePath(item.workspacePath); setConversationId(item.id)
+    const groupId = knownGroupId(item)
+    setActiveGroupId(groupId || '')
+    setProjectId(groupId ? '' : item.projectId); setWorkspacePath(groupId ? '' : item.workspacePath); setConversationId(item.id)
     setActivePane(panes(item.layout).find((pane) => pane.kind === 'chat')?.id || ''); setMobileOpen(false)
   }
+  function selectGroup(group: ProjectGroup) {
+    const chats = state?.conversations.filter((item) => item.workspaceGroupId === group.id) || []
+    const chat = chats.find((item) => item.id === conversationId) || chats[0]
+    setActiveGroupId(group.id)
+    setProjectId('')
+    setWorkspacePath('')
+    setConversationId(chat?.id || '')
+    setActivePane('')
+  }
+  async function saveGroup(group: ProjectGroup) {
+    if (state?.conversations.some((chat) => chat.workspaceGroupId === group.id)) {
+      const projectIds = state.projects.filter((item) => group.members.includes(item.id)).map((item) => item.id)
+      await api(`/workspace-groups/${group.id}/projects`, { projectIds }, 'PUT')
+    }
+    const next = projectGroups.some((item) => item.id === group.id)
+      ? projectGroups.map((item) => item.id === group.id ? group : item) : [...projectGroups, group]
+    setProjectGroups(next)
+    selectGroup(group)
+    return storeGroups(next)
+  }
+  const legacyScopeSync = useRef('')
+  useEffect(() => {
+    if (!connected || !activeGroup || !state?.conversations.some((chat) => chat.workspaceGroupId === activeGroup.id && chat.workspaceProjectIds === undefined)) {
+      legacyScopeSync.current = ''
+      return
+    }
+    const projectIds = groupMembers.map((item) => item.id)
+    const key = JSON.stringify([activeGroup.id, projectIds])
+    if (legacyScopeSync.current === key) return
+    legacyScopeSync.current = key
+    void api(`/workspace-groups/${activeGroup.id}/projects`, { projectIds, legacyOnly: true }, 'PUT').catch((cause) => setError(errorMessage(cause)))
+  }, [connected, activeGroup, state])
   const [paletteCommands, setPaletteCommands] = useState<WorkspaceCommand[]>()
   const [searchFilter, setSearchFilter] = useState<SearchKind | 'all'>('all')
   const [fileSearchConversation, setFileSearchConversation] = useState('')
   const [fileRequest, setFileRequest] = useState<{ conversationId: string; path: string }>()
   const [openPr, setOpenPr] = useState('')
   const [filesConversation, setFilesConversation] = useState('')
+  const [confirmation, setConfirmation] = useState<{ title: string; description: string; perform: () => Promise<void> }>()
+  const project = activeGroup ? undefined : state?.projects.find((item) => item.id === projectId)
+  const canAddConversation = connected && !busy && (activeGroup ? groupMembers.length > 0 : !!project)
+  const pr = useActivePullRequest(authenticated && project?.kind === 'git' ? project.id : undefined, workspacePath)
+  const prShown = !!pr && openPr === pr.url
+  const conversation = state?.conversations.find((item) => item.id === conversationId && inCanvas(item)) || (activeGroup ? state?.conversations.find(inCanvas) : undefined)
+  const canvasChatId = conversation?.id || ''
+  const [toolStates, setToolStates] = useState<Record<string, { visible: ToolVisibility; maximized: ToolKind | null }>>({})
+  const tools = toolStates[canvasChatId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
   useEffect(() => onOpenWorkspaceFile(request => {
     if (!state?.conversations.some(item => item.id === request.conversationId)) return
     setOpenPr('')
     setFileRequest(request)
     setFilesConversation(request.conversationId)
     setToolStates(previous => {
-      const current = previous[conversationId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
-      return { ...previous, [conversationId]: { visible: { ...current.visible, browser: false, git: false }, maximized: null } }
+      const current = previous[canvasChatId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
+      return { ...previous, [canvasChatId]: { visible: { ...current.visible, browser: false, git: false }, maximized: null } }
     })
-  }), [state?.conversations, conversationId])
-  const [toolStates, setToolStates] = useState<Record<string, { visible: ToolVisibility; maximized: ToolKind | null }>>({})
-  const tools = toolStates[conversationId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
-  const [confirmation, setConfirmation] = useState<{ title: string; description: string; perform: () => Promise<void> }>()
-  const project = state?.projects.find((item) => item.id === projectId)
-  const pr = useActivePullRequest(authenticated && project?.kind === 'git' ? project.id : undefined, workspacePath)
-  const prShown = !!pr && openPr === pr.url
-  const conversation = state?.conversations.find((item) => item.id === conversationId && item.projectId === projectId && item.workspacePath === workspacePath)
-  useEffect(() => { setOpenPr(''); setFileSearchConversation(''); setFilesConversation('') }, [conversationId, workspacePath, projectId])
-  const headerConversation = state?.conversations.find((item) => item.id === focusedChatId && item.projectId === projectId && item.workspacePath === workspacePath) || conversation
+  }), [state?.conversations, canvasChatId])
+  useEffect(() => { setOpenPr(''); setFileSearchConversation(''); setFilesConversation('') }, [canvasChatId, workspacePath, projectId, activeGroupId])
+  const scopedState = useMemo(() => state && ({ ...state, conversations: state.conversations.filter(inScope) }), [state, inScope])
+  const headerConversation = state?.conversations.find((item) => item.id === focusedChatId && deckIds.has(item.id)) || conversation
+  useModelCatalogPrefetch(state, headerConversation?.lastProvider || state?.providers[0]?.id || 'openai', connected)
   useEffect(() => { localStorage.setItem('alfred.sidebarCollapsed', String(desktopSidebarCollapsed)) }, [desktopSidebarCollapsed])
   useEffect(() => {
-    if (state && !state.projects.some((item) => item.id === projectId)) selectSpace(state.projects[0]?.id || '')
-  }, [state, projectId])
+    if (!state || activeGroup || state.projects.some((item) => item.id === projectId)) return
+    selectSpace(state.projects[0]?.id || '')
+  }, [state, projectId, activeGroup])
   useEffect(() => {
     if (!state) return
     const url = new URL(window.location.href)
@@ -148,7 +215,7 @@ export function App() {
     if (!project) return
     setWorktrees((previous) => JSON.stringify(previous) === JSON.stringify(trees) ? previous : trees)
     setWorktreeError('')
-    const chats = state?.conversations.filter((item) => item.projectId === project.id) || []
+    const chats = state?.conversations.filter((item) => item.projectId === project.id && inScope(item)) || []
     const selected = chats.find((item) => item.id === conversationId)
     const exists = (path?: string) => trees.some((tree) => tree.path === path)
     const nextPath = exists(workspacePath) ? workspacePath : selected && exists(selected.workspacePath) ? selected.workspacePath : project.path
@@ -166,16 +233,23 @@ export function App() {
   }, [project?.id, treeVersion, state?.worktreeVersion])
   useEffect(() => {
     localStorage.setItem('alfred.project', projectId); localStorage.setItem('alfred.conversation', conversationId)
-  }, [projectId, conversationId])
+    try { localStorage.setItem('alfred.activeProjectGroup', activeGroupId) } catch { /* Session selection remains available. */ }
+  }, [projectId, conversationId, activeGroupId])
   const execute = useCallback(async (action: () => Promise<void>) => {
     setError(''); setBusy(true)
     try { await action() } catch (error) { setError(errorMessage(error)) } finally { setBusy(false) }
   }, [])
-  async function newConversation(path = workspacePath) {
-    if (!project) return
-    await execute(async () => {
-      const next = await api<Conversation>('/conversations', { projectId, workspacePath: path || project.path })
-      await refresh(); setWorkspacePath(next.workspacePath); setConversationId(next.id); setActivePane(panes(next.layout)[0].id); setMobileOpen(false)
+  function newConversation(path?: string) {
+    if (!canAddConversation) return
+    const body = activeGroup ? {
+      workspaceGroupId: activeGroup.id,
+      projectIds: groupMembers.map((item) => item.id),
+    } : project && { projectId: project.id, workspacePath: path || workspacePath || project.path }
+    if (!body) return
+    void execute(async () => {
+      const next = await api<Conversation>('/conversations', body)
+      await refresh()
+      openConversation(next)
     })
   }
   async function deleteWorktree(id: string, root: string, path: string) {
@@ -230,13 +304,13 @@ export function App() {
   function showTool(kind: ToolKind, shown: boolean) {
     if (shown && kind !== 'terminal') { setFilesConversation(''); setOpenPr('') }
     setToolStates((previous) => {
-      const current = previous[conversationId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
+      const current = previous[canvasChatId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
       const visible = { ...current.visible, [kind]: shown }
       // Browser and Git share the right sidebar; Terminal stays independent.
       if (shown && kind === 'browser') visible.git = false
       if (shown && kind === 'git') visible.browser = false
       const maximized = current.maximized && visible[current.maximized] ? current.maximized : null
-      return { ...previous, [conversationId]: { visible, maximized } }
+      return { ...previous, [canvasChatId]: { visible, maximized } }
     })
   }
   function addTool(kind: ToolKind) {
@@ -255,14 +329,14 @@ export function App() {
   }
   function maximizeTool(kind: ToolKind) {
     setToolStates((previous) => {
-      const current = previous[conversationId] || tools
-      return { ...previous, [conversationId]: { ...current, maximized: current.maximized === kind ? null : kind } }
+      const current = previous[canvasChatId] || tools
+      return { ...previous, [canvasChatId]: { ...current, maximized: current.maximized === kind ? null : kind } }
     })
   }
   function toolButton(kind: ToolKind) {
     if (!conversation || (mobile && kind !== 'git')) return null
     const label = kind === 'terminal' ? 'Terminal' : kind === 'browser' ? t('Browser', 'Navegador') : 'Git'
-    const Icon = kind === 'terminal' ? TerminalSquare : kind === 'browser' ? Globe : GitBranch
+    const Icon = kind === 'terminal' ? Terminal : kind === 'browser' ? Globe : GitBranch
     const exists = panes(conversation.layout).some((pane) => pane.kind === kind)
     const shown = exists && tools.visible[kind]
     return <Button key={kind} variant="ghost" size={mobile ? "action-row" : "icon"} disabled={busy || (!exists && panes(conversation.layout).length >= 8) || (kind === 'git' && project?.kind !== 'git')} onClick={() => toggleTool(kind)} aria-label={label} aria-pressed={shown} title={`${shown ? t('Hide', 'Ocultar') : t('Show', 'Mostrar')} ${label}`}><Icon size={18} />{mobile && label}</Button>
@@ -284,7 +358,7 @@ export function App() {
         if (!next) return
         setActivePane(next.id)
         if (next.kind !== 'chat') showTool(next.kind, true)
-        setToolStates((previous) => ({ ...previous, [conversationId]: { ...(previous[conversationId] || tools), maximized: null } }))
+        setToolStates((previous) => ({ ...previous, [canvasChatId]: { ...(previous[canvasChatId] || tools), maximized: null } }))
         requestAnimationFrame(() => document.querySelector(`[data-pane-id="${next.id}"]`)?.querySelector<HTMLElement>('textarea, input, [tabindex="0"]')?.focus())
       }
     }
@@ -305,8 +379,9 @@ export function App() {
     setFileSearchConversation('')
     if (result.kind === 'files' && result.conversationId && result.path) { openWorkspaceFile(result.conversationId, result.path); return }
     if (result.kind === 'worktrees' && result.path) {
+      setActiveGroupId('')
       setProjectId(result.projectId); setWorkspacePath(result.path)
-      setConversationId(state?.conversations.find(item => item.projectId === result.projectId && item.workspacePath === result.path)?.id || '')
+      setConversationId(state?.conversations.find(item => item.projectId === result.projectId && item.workspacePath === result.path && isProjectChat(item))?.id || '')
       setMobileOpen(false); return
     }
     const item = state?.conversations.find(item => item.id === result.conversationId)
@@ -314,10 +389,10 @@ export function App() {
     if (result.messageId) requestMessageNavigation(item.id, result.messageId)
     setFloatingIds([]); openConversation(item)
   }
-  function openCommandPalette() {
+  function openCommandPalette(chatId = headerConversation?.id) {
     const commands: WorkspaceCommand[] = [
-      { id: 'new-chat', label: t('Conversation: New conversation', 'Conversación: Nueva conversación'), disabled: !project || busy || !connected, run: () => { void newConversation() } },
-      { id: 'add-space', label: t('Space: Add folder', 'Espacio: Agregar carpeta'), disabled: selecting, run: addProject },
+      { id: 'new-chat', label: t('Conversation: New conversation', 'Conversación: Nueva conversación'), disabled: !canAddConversation, run: () => newConversation() },
+      { id: 'add-space', label: t('Add space', 'Agregar espacio'), disabled: selecting, run: () => setDialog('add-space') },
       { id: 'settings', label: t('Workspace: Settings', 'Espacio: Configuración'), run: () => setDialog('settings') },
       { id: 'sidebar', label: t('View: Toggle sidebar', 'Vista: Mostrar u ocultar barra lateral'), run: () => mobile ? setMobileOpen(value => !value) : toggleSidebar() },
       ...(['all', 'files', 'conversations', 'messages', 'worktrees'] as const).map(kind => ({ id: `search-${kind}`, label: `${t('Search', 'Buscar')}: ${{ all: t('All (⌘P / Ctrl+P)', 'Todo (⌘P / Ctrl+P)'), files: t('Files', 'Archivos'), conversations: t('Conversations', 'Conversaciones'), messages: t('Messages', 'Mensajes'), worktrees: 'Worktrees' }[kind]}`, run: () => { setSearchFilter(kind); setFileSearchConversation('workspace') } })),
@@ -327,9 +402,10 @@ export function App() {
       { id: 'new-worktree', label: t('Worktree: Create', 'Worktree: Crear'), disabled: project?.kind !== 'git' || !connected, run: () => setDialog('worktree') },
       { id: 'phone', label: t('Phone: Connection', 'Móvil: Conexión'), disabled: !canConnectPhone, run: () => setDialog('phone') },
       ...(state?.projects || []).map(item => ({ id: `space-${item.id}`, label: `${t('Switch space', 'Cambiar espacio')}: ${item.name}`, run: () => selectSpace(item.id) })),
-      ...worktrees.map(tree => ({ id: `tree-${tree.path}`, label: `${t('Switch worktree', 'Cambiar worktree')}: ${tree.path}`, run: () => { setWorkspacePath(tree.path); setConversationId(state?.conversations.find(item => item.projectId === projectId && item.workspacePath === tree.path)?.id || '') } })),
+      ...projectGroups.map(group => ({ id: `group-${group.id}`, label: `${t('Switch workspace', 'Cambiar workspace')}: ${group.name}`, run: () => selectGroup(group) })),
+      ...worktrees.map(tree => ({ id: `tree-${tree.path}`, label: `${t('Switch worktree', 'Cambiar worktree')}: ${tree.path}`, run: () => { setWorkspacePath(tree.path); setConversationId(state?.conversations.find(item => item.projectId === projectId && item.workspacePath === tree.path && inScope(item))?.id || '') } })),
       ...(state?.conversations || []).map(item => ({ id: `chat-${item.id}`, label: `${t('Open conversation', 'Abrir conversación')}: ${item.title}`, run: () => openConversation(item) })),
-      ...workspaceCommands.commands(),
+      ...workspaceCommands.commands(chatId),
     ]
     setFileSearchConversation('')
     setPaletteCommands(commands)
@@ -369,19 +445,19 @@ export function App() {
       </aside>
   return <NotificationPreferences><div className="app-shell" data-sidebar-collapsed={sidebarCollapsed}>
     <div id="workspace-sidebar" className="workspace-sidebar-container" data-preview-suppressed={sidebarPreviewSuppressed} onPointerEnter={() => setSidebarPreviewSuppressed(false)} onPointerLeave={() => setSidebarPreviewSuppressed(false)}>
-      <Sidebar state={state} project={project} conversation={(floatingIds.length ? state.conversations.find((item) => item.id === focusedChatId && item.projectId === projectId && item.workspacePath === workspacePath) : undefined) || conversation} workspacePath={workspacePath} connected={connected} mobileOpen={mobileOpen}
+      <Sidebar state={state} pinnedIds={pinnedIds} togglePin={togglePin} projectGroups={projectGroups} activeGroup={activeGroup} saveGroup={saveGroup} selectGroup={(id) => { const group = projectGroups.find((item) => item.id === id); if (group) selectGroup(group) }} inScope={inScope} isProjectChat={isProjectChat} canAddConversation={canAddConversation} project={project} conversation={floatingIds.length ? headerConversation : conversation} workspacePath={workspacePath} connected={connected} mobileOpen={mobileOpen}
         close={() => setMobileOpen(false)} selectProject={selectSpace}
         desktopToggle={<span className="desktop-sidebar-toggle"><Button variant="ghost" size="icon" aria-controls="workspace-sidebar" aria-expanded={!sidebarCollapsed} aria-label={sidebarCollapsed ? t('Show sidebar', 'Mostrar barra lateral') : t('Hide sidebar', 'Ocultar barra lateral')} title={sidebarCollapsed ? t('Show sidebar', 'Mostrar barra lateral') : t('Hide sidebar', 'Ocultar barra lateral')} onClick={toggleSidebar}>{sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}</Button></span>}
         selectConversation={(id) => {
           const item = state.conversations.find((chat) => chat.id === id)
           if (!item) return
-          if (floatingIds.length && item.projectId === projectId && item.workspacePath === workspacePath) {
+          if (floatingIds.length && deckIds.has(id)) {
             setFloatingIds((current) => [...current.filter((chatId) => chatId !== id), id])
             setMobileOpen(false)
           } else openConversation(item)
-        }} addProject={addProject} addConversation={() => void newConversation()}
+        }} addSpace={() => setDialog('add-space')} choosingSpace={dialog === 'add-space'} closeChooser={() => setDialog(null)} addProject={addProject} addConversation={() => void newConversation()}
         settings={() => { setMobileOpen(false); setDialog('settings') }}
-        removeProject={() => { if (project) setConfirmation({ title: `${t('Remove', 'Eliminar')} ${project.name}`, description: t('Its conversations will be removed from Alfred and its sessions closed. The folder, files, and worktrees will remain on disk.', 'Se eliminarán sus conversaciones de Alfred y sus sesiones se cerrarán. La carpeta, los archivos y los worktrees permanecerán en el disco.'), perform: async () => { await api(`/projects/${project.id}`, undefined, 'DELETE'); await refresh() } }) }}
+        removeProject={() => { if (project) setConfirmation({ title: `${t('Remove', 'Eliminar')} ${project.name}`, description: t('The project’s own conversations will be removed. Workspace conversations will be kept. Files and worktrees will remain on disk.', 'Se eliminarán las conversaciones propias del proyecto. Se conservarán las del workspace. Los archivos y los worktrees permanecerán en el disco.'), perform: async () => { await api(`/projects/${project.id}`, undefined, 'DELETE'); await refresh() } }) }}
         removeConversation={(id) => setConfirmation({ title: t('Delete conversation', 'Eliminar conversación'), description: t('This conversation history will be deleted and its panels and sessions closed.', 'Se eliminará el historial de esta conversación y se cerrarán sus paneles y sesiones.'), perform: async () => { await api(`/conversations/${id}`, undefined, 'DELETE'); await refresh() } })}
       />
     </div>
@@ -390,12 +466,12 @@ export function App() {
         {sidebarCollapsed && <span ref={sidebarOpener} className="desktop-sidebar-toggle"><Button variant="ghost" size="icon" aria-controls="workspace-sidebar" aria-expanded={!sidebarCollapsed} aria-label={sidebarCollapsed ? t('Show sidebar', 'Mostrar barra lateral') : t('Hide sidebar', 'Ocultar barra lateral')} title={sidebarCollapsed ? t('Show sidebar', 'Mostrar barra lateral') : t('Hide sidebar', 'Ocultar barra lateral')} onClick={toggleSidebar}>{sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}</Button></span>}
         <span className="mobile-only"><Button variant="ghost" size="icon" aria-label={t('Open spaces', 'Abrir espacios')} aria-controls="workspace-sidebar" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Menu size={19} /></Button></span>
         <div className="workspace-heading-context">
-          <div className="workspace-breadcrumb"><span className="breadcrumb-project" title={project?.name}>{project?.name || t('Welcome to Alfred', 'Bienvenido a Alfred')}</span>{project && <><span className="breadcrumb-slash">/</span><WorktreePicker key={`${project.id}:${workspacePath}`} state={state} project={project} worktrees={worktrees} workspacePath={workspacePath} connected={connected}
-        selectWorkspace={(path) => { setWorkspacePath(path); setConversationId(state.conversations.find((item) => item.projectId === projectId && item.workspacePath === path)?.id || '') }}
+          <div className="workspace-breadcrumb"><span className="breadcrumb-project" title={activeGroup?.name || project?.name}>{activeGroup?.name || project?.name || t('Welcome to Alfred', 'Bienvenido a Alfred')}</span>{project && <><span className="breadcrumb-slash">/</span><WorktreePicker key={`${project.id}:${workspacePath}`} state={scopedState || state} project={project} worktrees={worktrees} workspacePath={workspacePath} connected={connected}
+        selectWorkspace={(path) => { setWorkspacePath(path); setConversationId(state.conversations.find((item) => item.projectId === projectId && item.workspacePath === path && inScope(item))?.id || '') }}
         selectConversation={(id) => {
           const item = state.conversations.find((chat) => chat.id === id)
           if (!item) return
-          if (floatingIds.length && item.projectId === projectId && item.workspacePath === workspacePath) {
+          if (floatingIds.length && inCanvas(item)) {
             setFloatingIds((current) => [...current.filter((chatId) => chatId !== id), id])
             setMobileOpen(false)
           } else openConversation(item)
@@ -416,7 +492,6 @@ export function App() {
         <div className="workspace-chat-actions" role="group" aria-label={t('Chat actions', 'Acciones del chat')} ref={setChatHeaderTarget} />
         <div className={mobile ? "mobile-action-section" : "panel-tools"}>
           <Button variant="ghost" size={mobile ? "action-row" : "icon"} aria-label={t('Search workspace', 'Buscar en el espacio')} title={t('Search (⌘P / Ctrl+P)', 'Buscar (⌘P / Ctrl+P)')} onClick={() => { setSearchFilter('all'); setFileSearchConversation('workspace') }}><Search size={18} />{mobile && t('Search workspace', 'Buscar en el espacio')}</Button>
-          <ActivityCenter labeled={mobile} state={state} connected={connected} select={openConversation} />
           {toolButton('terminal')}
         </div>
           {mobile && toolRail}
@@ -427,12 +502,13 @@ export function App() {
       {!connected && <div className="connection-banner" role="status">{t('Disconnected from the server. Agent status cannot be verified.', 'Desconectado del servidor. No se puede verificar el estado del agente.')}</div>}
       <div className="workspace-content-row">
       <div className="workspace-content-main">
-      {conversation ? <ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (!mobile || tools.maximized === 'git') && panes(conversation.layout).some((pane) => pane.kind === tools.maximized) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider>
+      {conversation ? <OpenCommandPalette.Provider value={openCommandPalette}><ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout chatOptions={deckConversations} pinnedIds={pinnedIds} workspaceName={activeGroup?.name} onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (!mobile || tools.maximized === 'git') && panes(conversation.layout).some((pane) => pane.kind === tools.maximized) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider></OpenCommandPalette.Provider>
         : <div className="start-screen">
-          <div className="start-orbit"><span className="brand-mark">a<span>·</span></span><span className="orbit-symbol orbit-one"><MessageSquare size={20} /></span><span className="orbit-symbol orbit-two"><GitBranch size={20} /></span><span className="orbit-symbol orbit-three"><TerminalSquare size={20} /></span></div>
-          <p className="eyebrow">{t('LESS NOISE. MORE SPACE.', 'MENOS RUIDO. MÁS ESPACIO.')}</p><h1>{project ? t('Your next step starts here.', 'Tu siguiente paso empieza aquí.') : t('A place for your ideas.', 'Un lugar para tus ideas.')}</h1>
-          <p>{project ? t('A conversation, your tools, and all your project context.', 'Una conversación, tus herramientas y todo el contexto de tu proyecto.') : t('Your projects, conversations, and tools.\nOn your computer. With you wherever you are.', 'Tus proyectos, conversaciones y herramientas.\nEn tu equipo. Contigo donde estés.')}</p>
-          <Button onClick={() => project ? void newConversation() : addProject()} disabled={busy || selecting}>{project ? <Plus size={17} /> : <FolderPlus size={17} />}{project ? t('New conversation', 'Nueva conversación') : t('Add space', 'Agregar espacio')}<ArrowUpRight size={16} /></Button>
+          <div className="start-orbit"><span className="brand-mark">a<span>·</span></span><span className="orbit-symbol orbit-one"><MessageSquare size={20} /></span><span className="orbit-symbol orbit-two"><GitBranch size={20} /></span><span className="orbit-symbol orbit-three"><Terminal size={20} /></span></div>
+          <p className="eyebrow">{t('LESS NOISE. MORE SPACE.', 'MENOS RUIDO. MÁS ESPACIO.')}</p><h1>{(project || activeGroup) ? t('Your next step starts here.', 'Tu siguiente paso empieza aquí.') : t('A place for your ideas.', 'Un lugar para tus ideas.')}</h1>
+          <p>{activeGroup ? t('Every conversation can work across all projects in this workspace.', 'Cada conversación puede trabajar con todos los proyectos de este workspace.') : project ? t('A conversation, your tools, and all your project context.', 'Una conversación, tus herramientas y todo el contexto de tu proyecto.') : t('Your projects, conversations, and tools.\nOn your computer. With you wherever you are.', 'Tus proyectos, conversaciones y herramientas.\nEn tu equipo. Contigo donde estés.')}</p>
+          {activeGroup && !groupMembers.length && <p>{t('Add a project to this workspace to start a conversation.', 'Agrega un proyecto a este workspace para iniciar una conversación.')}</p>}
+          <Button onClick={() => project || activeGroup ? newConversation() : setDialog('add-space')} disabled={busy || selecting || !!(project || activeGroup) && !canAddConversation}>{project || activeGroup ? <Plus size={17} /> : <Folder size={17} />}{project || activeGroup ? t('New conversation', 'Nueva conversación') : t('Add space', 'Agregar espacio')}<ArrowUpRight size={16} /></Button>
           <div className="start-features"><span><Sparkles size={15} />{t('Native chat', 'Chat nativo')}</span><span><Columns2 size={15} />{t('Your own workspace', 'Tu propio espacio')}</span><span><Smartphone size={15} />{t('Wherever you are', 'Donde estés')}</span></div>
         </div>}
       </div>
@@ -442,14 +518,14 @@ export function App() {
       </div>
     </main>
     {paletteCommands && <CommandPalette commands={paletteCommands} close={() => setPaletteCommands(undefined)} />}
-    {fileSearchConversation && <Suspense fallback={null}><FileSearch conversationId={conversation?.id} projects={state.projects} conversations={state.conversations} initialFilter={searchFilter} close={() => setFileSearchConversation('')} select={selectSearchResult} /></Suspense>}
+    {fileSearchConversation && <Suspense fallback={null}><FileSearch conversationId={conversation?.id} worktreeVersion={state.worktreeVersion} projects={state.projects} conversations={state.conversations} initialFilter={searchFilter} close={() => setFileSearchConversation('')} select={selectSearchResult} /></Suspense>}
     {dialog === 'worktree' && project && <Suspense fallback={null}><WorktreeDialog project={project} onClose={() => setDialog(null)} onAdded={(path) => { setTreeVersion((value) => value + 1); setWorkspacePath(path); void newConversation(path) }} /></Suspense>}
     {dialog === 'settings' && <Suspense fallback={null}><SettingsDialog state={state} onClose={() => setDialog(null)} /></Suspense>}
     {canConnectPhone && dialog === 'phone' && <Suspense fallback={null}><PhoneDialog onClose={() => setDialog(null)} /></Suspense>}
     {treeFailure && <Dialog open onClose={() => { if (!busy) setTreeFailure(undefined) }} title={t('Could not delete worktree', 'No se pudo eliminar el worktree')} description={t('Automatic recovery could not safely finish. Open a dedicated AI conversation to resolve this error.', 'La recuperación automática no pudo finalizar con seguridad. Abre una conversación dedicada con IA para resolver este error.')}>
       <p><code>{treeFailure.path}</code></p><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{treeFailure.error}</pre>
-      <div className="dialog-actions"><Button variant="secondary" disabled={busy} onClick={() => setTreeFailure(undefined)}>{t('Close', 'Cerrar')}</Button><Button disabled={busy || !connected} onClick={() => void repairWorktree()}>fix it with AI</Button></div>
+      <div className="dialog-actions"><Button cancelAction variant="secondary" disabled={busy} onClick={() => setTreeFailure(undefined)}>{t('Close', 'Cerrar')}</Button><Button confirmOnFocus disabled={busy || !connected} onClick={() => void repairWorktree()}>fix it with AI</Button></div>
     </Dialog>}
-    {confirmation && <Dialog open onClose={() => setConfirmation(undefined)} title={confirmation.title} description={confirmation.description}><div className="dialog-actions"><Button variant="secondary" onClick={() => setConfirmation(undefined)}>{t('Cancel', 'Cancelar')}</Button><Button variant="danger" disabled={busy} onClick={() => void execute(async () => { await confirmation.perform(); setConfirmation(undefined) })}>{busy ? t('Deleting…', 'Eliminando…') : t('Confirm deletion', 'Confirmar eliminación')}</Button></div></Dialog>}
+    {confirmation && <Dialog open onClose={() => setConfirmation(undefined)} title={confirmation.title} description={confirmation.description}><div className="dialog-actions"><Button cancelAction variant="secondary" onClick={() => setConfirmation(undefined)}>{t('Cancel', 'Cancelar')}</Button><Button defaultAction variant="danger" disabled={busy} onClick={() => void execute(async () => { await confirmation.perform(); setConfirmation(undefined) })}>{busy ? t('Deleting…', 'Eliminando…') : t('Confirm deletion', 'Confirmar eliminación')}</Button></div></Dialog>}
   </div></NotificationPreferences>
 }
