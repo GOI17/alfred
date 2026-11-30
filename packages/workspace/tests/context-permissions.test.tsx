@@ -11,7 +11,14 @@ function render(provider: ProviderId, limit?: number, measured = true) {
     id: 'message', role: 'assistant', text: '', notes: [], createdAt: '2026-01-01T00:00:00Z',
     contextUsage: { provider, model: 'custom', inputTokens: 16000, outputTokens: 0, limit, measuredAt: '2026-01-01T00:00:00Z' },
   }] : [] } as unknown as Conversation
-  const state = { providers: [{ id: provider, model: 'custom' }], chatgpt: { active: 'account' } } as unknown as PublicState
+  const state: PublicState = {
+    worktreeVersion: 0, projects: [], conversations: [conversation], agents: {},
+    providers: [{ id: provider, model: 'custom' }],
+    chatgpt: {
+      active: 'account',
+      accounts: [{ id: 'account', email: '', label: 'Test', connected: true, model: 'custom', welcomed: true }],
+    },
+  }
   return renderToStaticMarkup(createElement(ContextPermissions, { conversation, state, provider, busy: false }))
 }
 it.each(['chatgpt', 'openai', 'copilot', 'opencode', 'anthropic', 'google'] as const)('renders the same measured indicator for %s', provider => {

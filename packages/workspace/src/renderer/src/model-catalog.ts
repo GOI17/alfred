@@ -50,7 +50,7 @@ export function useModelCatalogPrefetch(state: PublicState | undefined, provider
 
 export function useModelCatalogs(state: PublicState, providers: ProviderId[], enabled = true) {
   const keyList = providers.flatMap(provider => catalogKey(state, provider) ?? []).join(',')
-  useSyncExternalStore(catalogs.subscribe, catalogs.snapshot)
+  useSyncExternalStore(catalogs.subscribe, catalogs.snapshot, catalogs.snapshot)
   const keys = keyList ? keyList.split(',') : []
   const entries = keys.map(catalogs.read)
   const models = entries.flatMap(entry => entry?.data ?? [])
