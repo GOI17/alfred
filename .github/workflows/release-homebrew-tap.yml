@@ -118,6 +118,12 @@ jobs:
           cp packaging/runtime/package{,-lock}.json "$RUNNER_TEMP/alfred-runtime-deps/"
           (cd "$RUNNER_TEMP/alfred-runtime-deps" && npm ci --prefix "$RUNNER_TEMP/alfred-runtime-deps" --omit=dev --ignore-scripts --no-audit --no-fund --workspaces=false)
 
+      - name: Stage Chromium for isolated runtime smoke
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/runtime-browsers" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/runtime-browsers" \
+            node "$RUNNER_TEMP/alfred-runtime-deps/node_modules/playwright/cli.js" install chromium
+
       - name: Build and verify the exact runtime release
         env:
           REVISION: ${{ steps.release.outputs.revision }}
@@ -128,7 +134,7 @@ jobs:
             --dependencies "$RUNNER_TEMP/alfred-runtime-deps/node_modules" \
             --workspace-native "$RUNNER_TEMP/alfred-workspace-native" \
             --output "$RUNNER_TEMP/alfred-runtime-assets"
-          node scripts/verify-runtime.mjs "$RUNNER_TEMP/alfred-runtime-assets"
+          node scripts/verify-runtime.mjs "$RUNNER_TEMP/alfred-runtime-assets" --workspace-browser
           ruby -c "$RUNNER_TEMP/alfred-runtime-assets/alfred.rb"
 
       - name: Publish immutable assets and verify anonymous downloads before updating the tap
