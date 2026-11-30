@@ -278,6 +278,9 @@ test("one product release updates all four public package versions and rejects s
     writeFileSync(join(fixture, update.path), JSON.stringify(packages[name]));
     const filename = name === "cli" ? "alfred.mjs" : name === "memory-server" ? "memory.mjs" : "cli.mjs";
     writeFileSync(join(scripts, filename), readFileSync(join(root, "packages", name, "scripts", filename)));
+    if (name === "cli") {
+      writeFileSync(join(scripts, "completion.mjs"), readFileSync(join(root, "packages", name, "scripts", "completion.mjs")));
+    }
     const result = spawnSync(process.execPath, [join(scripts, filename), "version"], { encoding: "utf8", cwd: fixture });
     assert.equal(result.status, 0, result.stderr);
     const binary = name === "cli" ? "alfred" : name === "memory-server" ? "alfred-memory" : `alfred-${name}`;
