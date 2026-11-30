@@ -1,7 +1,7 @@
 import { Select } from './components/ui/input'
 import { useGitDialog } from './git-dialog'
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, GitBranch, GitMerge, Plus } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, GitBranch, GitMerge, Plus } from './components/ui/icon'
 import { graphRows } from '../../shared/git-graph'
 import type { GitHistory } from '../../shared/contracts'
 import { Button } from './components/ui/button'
@@ -116,11 +116,11 @@ export function GitSections({ history, details, section, locked, loading, skip, 
           )}
           {section === 'stashes' && <section className="git-branch-card">
             <h3>Stashes</h3>
-            <p className="git-hint">{t('Apply retains the stash. Pop removes it only after a successful apply. Conflicts keep the original stash.', 'Aplicar conserva el stash. Pop lo elimina solo tras aplicarlo correctamente. Los conflictos conservan el stash original.')}</p>
+            <p className="git-hint">{t('Apply keeps the stash. Apply and remove deletes it only after a successful apply. If there are conflicts, the stash is kept.', 'Aplicar conserva el stash. Aplicar y eliminar solo lo borra si se aplica correctamente. Si hay conflictos, el stash se conserva.')}</p>
             <Button size="small" disabled={locked || !!details?.operation || !changes.length} onClick={async () => {
-              const message = await prompt(t('Stash description', 'Descripción del stash'))
+              const message = await prompt(t('Stash description', 'Descripción del stash'), t('Continue', 'Continuar'))
               if (!message?.trim()) return
-              const includeUntracked = await confirm(t('Include untracked files?', '¿Incluir archivos nuevos?'), t('Tracked files only', 'Solo archivos seguidos'))
+              const includeUntracked = await confirm(t('Include untracked files?', '¿Incluir archivos nuevos?'), t('Include new files', 'Incluir archivos nuevos'), t('Tracked files only', 'Solo archivos seguidos'))
               if (includeUntracked === null) return
               const untracked = includeUntracked ? 'yes' : 'no'
               void act({ action: 'stash-create', message, untracked })
@@ -129,12 +129,18 @@ export function GitSections({ history, details, section, locked, loading, skip, 
             {details?.stashes.map(stash => <div className="git-branch-card" key={stash.ref}>
               <strong>{stash.ref} · {stash.subject}</strong>
               <Button size="small" disabled={locked || !!details.operation || !!changes.length} onClick={async () => {
-                const name = await prompt(t('Create and switch to a branch from this stash? Stash is retained. Branch name:', '¿Crear una rama desde este stash y cambiar a ella? Se conserva el stash. Nombre:'))
+                const name = await prompt(t('Create and switch to a branch from this stash? Stash is retained. Branch name:', '¿Crear una rama desde este stash y cambiar a ella? Se conserva el stash. Nombre:'), t('Create branch', 'Crear rama'))
                 if (name?.trim()) void act({ action: 'stash-branch', hash: stash.hash, name: name.trim() })
               }}>{t('Create branch…', 'Crear rama…')}</Button>
               <div className="git-sync-bar">{(['stash-show', 'stash-apply', 'stash-pop', 'stash-drop'] as const).map(action => <Button size="small" variant="secondary" key={action} disabled={locked || (action !== 'stash-show' && !!details.operation)} onClick={async () => {
-                if (action === 'stash-show' || await confirm(t(`${action}: ${stash.ref}? Drop permanently removes this stash reference. Apply/pop require a clean working tree.`, `${action}: ¿${stash.ref}? Drop elimina esta referencia. Aplicar/pop requieren un árbol limpio.`))) void act({ action, hash: stash.hash })
-              }}>{action === 'stash-show' ? t('Inspect', 'Inspeccionar') : action === 'stash-apply' ? t('Apply', 'Aplicar') : action === 'stash-pop' ? 'Pop' : t('Delete…', 'Eliminar…')}</Button>)}</div>
+                if (action === 'stash-show') { void act({ action, hash: stash.hash }); return }
+                const [message, label] = action === 'stash-drop'
+                  ? [t(`Permanently remove ${stash.ref} from the stash list without applying it?`, `¿Eliminar definitivamente ${stash.ref} de la lista de stashes sin aplicarlo?`), t('Delete stash', 'Eliminar stash')]
+                  : action === 'stash-pop'
+                    ? [t(`Apply ${stash.ref} and remove it if successful? This requires a clean working tree.`, `¿Aplicar ${stash.ref} y eliminarlo si se aplica correctamente? No debe haber cambios locales.`), t('Apply and remove stash', 'Aplicar y eliminar stash')]
+                    : [t(`Apply ${stash.ref} and keep it in the stash list? This requires a clean working tree.`, `¿Aplicar ${stash.ref} y conservarlo en la lista de stashes? No debe haber cambios locales.`), t('Apply stash', 'Aplicar stash')]
+                if (await confirm(message, label)) void act({ action, hash: stash.hash })
+              }}>{action === 'stash-show' ? t('Inspect', 'Inspeccionar') : action === 'stash-apply' ? t('Apply', 'Aplicar') : action === 'stash-pop' ? t('Apply and remove…', 'Aplicar y eliminar…') : t('Delete…', 'Eliminar…')}</Button>)}</div>
             </div>)}
           </section>}
           {section === 'recovery' && <section className="git-branch-card">
@@ -147,13 +153,13 @@ export function GitSections({ history, details, section, locked, loading, skip, 
               <section className="git-branch-card">
                 <h3>{t('Local branches', 'Ramas locales')}</h3>
                 {details?.localBranches.map(branch => <div key={branch} className="git-section-heading">
-                  <span>{branch}{branch === history.branch ? ' ✓' : ''}</span>
+                  <span>{branch}{branch === history.branch && <> <Check size={12} /></>}</span>
                   <Button size="small" variant="ghost" disabled={locked || !!details.operation} onClick={async () => {
-                    const name = await prompt(t('New branch name', 'Nuevo nombre de rama'), branch)
+                    const name = await prompt(t('New branch name', 'Nuevo nombre de rama'), t('Rename branch', 'Renombrar rama'), branch)
                     if (name?.trim() && name !== branch) void act({ action: 'branch-rename', branch, name: name.trim() })
                   }}>{t('Rename', 'Renombrar')}</Button>
                   <Button size="small" variant="ghost" disabled={locked || !!details.operation || branch === history.branch} onClick={async () => {
-                    if (await confirm(t(`Delete local branch ${branch}? Git will reject unmerged or occupied branches.`, `¿Eliminar la rama local ${branch}? Git rechazará ramas sin integrar u ocupadas.`))) void act({ action: 'branch-delete', branch })
+                    if (await confirm(t(`Delete local branch ${branch}? Git will reject unmerged or occupied branches.`, `¿Eliminar la rama local ${branch}? Git rechazará ramas sin integrar u ocupadas.`), t('Delete branch', 'Eliminar rama'))) void act({ action: 'branch-delete', branch })
                   }}>{t('Delete…', 'Eliminar…')}</Button>
                   <Button size="small" variant="secondary"
                     disabled={locked || !!details.operation || branch === history.branch}
@@ -168,7 +174,7 @@ export function GitSections({ history, details, section, locked, loading, skip, 
                 {details?.remoteBranches.filter(ref => !ref.endsWith('/HEAD')).map(ref => <div className="git-sync-bar" key={ref}>
                   <span>{ref.replace(/^refs\/remotes\//, '')}</span>
                   <Button size="small" disabled={locked || !!details.operation || !!changes.length} onClick={async () => {
-                    const name = await prompt(t('New local tracking branch name', 'Nombre de la nueva rama local con seguimiento'))
+                    const name = await prompt(t('New local tracking branch name', 'Nombre de la nueva rama local con seguimiento'), t('Create tracking branch', 'Crear rama de seguimiento'))
                     if (name?.trim()) void act({ action: 'track', ref, name: name.trim() })
                   }}>{t('Track locally…', 'Seguir localmente…')}</Button>
                 </div>)}
@@ -181,7 +187,7 @@ export function GitSections({ history, details, section, locked, loading, skip, 
                 </label>
                 <Button size="small" disabled={locked || !remote || !!details?.operation || history.branch === 'Detached HEAD'}
                   onClick={async () => {
-                    if (await confirm(t(`Publish ${history.branch} to ${remote} and set its upstream?`, `¿Publicar ${history.branch} en ${remote} y configurar su seguimiento?`)))
+                    if (await confirm(t(`Publish ${history.branch} to ${remote} and set its upstream?`, `¿Publicar ${history.branch} en ${remote} y configurar su seguimiento?`), t('Publish branch', 'Publicar rama')))
                       void act({ action: 'publish', remote })
                   }}>{t('Publish…', 'Publicar…')}</Button>
               </section>

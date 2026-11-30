@@ -37,6 +37,7 @@ test('native selection cancellation keeps projects unchanged and remote errors s
     if (testInfo.project.name === 'phone')
       await page.getByRole('button', { name: 'Open spaces' }).click()
     await page.locator('.sidebar').getByRole('button', { name: 'Add space', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Add project' }).click()
     await expect.poll(() => selections).toBe(attempt)
     await expect(page.getByRole('status')).toHaveCount(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -53,6 +54,7 @@ async function selectFolder(page: Page, path: string) {
   })
   const response = page.waitForResponse('**/api/projects/pick')
   await page.locator('.sidebar').getByRole('button', { name: 'Add space', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add project' }).click()
   await response
   await expect(page.getByRole('status')).toHaveCount(0)
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -136,6 +138,64 @@ test('project, native chat, panels, worktrees and mobile navigation', async ({
     if (projectId) await page.request.delete(`/api/projects/${projectId}`)
     await rm(files.root, { recursive: true, force: true })
   }
+})
+
+test('minimized terminal keeps its tab bar and receives output without reconnecting', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Terminal is a desktop workspace tool')
+  const project = { id: 'project', name: 'Terminal fixture', path: '/fixture', kind: 'folder', createdAt: '' }
+  const conversation = {
+    id: 'conversation', projectId: project.id, workspacePath: project.path, title: 'Terminal fixture', createdAt: '', messages: [],
+    layout: { type: 'split', id: 'root', direction: 'column', ratio: 0.5, children: [
+      { type: 'pane', kind: 'chat', id: 'chat' }, { type: 'pane', kind: 'terminal', id: 'shell' },
+    ] },
+  }
+  await page.addInitScript(() => {
+    localStorage.setItem('alfred.project', 'project')
+    localStorage.setItem('alfred.conversation', 'conversation')
+  })
+  const state = { projects: [project], conversations: [conversation], worktreeVersion: 0, agents: {}, providers: [], chatgpt: { accounts: [] } }
+  await page.route('**/api/state', route => route.fulfill({ json: state }))
+  await page.route('**/api/events?incremental=1', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: `id: 1\nevent: state\ndata: ${JSON.stringify(state)}\n\n`,
+  }))
+  await page.route('**/api/projects/project/worktrees', route => route.fulfill({
+    json: [{ path: project.path, branch: '', main: true, locked: false }],
+  }))
+  let session: import('@playwright/test').WebSocketRoute | undefined
+  let connections = 0
+  await page.routeWebSocket('**/api/conversations/conversation/terminal/shell', socket => {
+    session = socket
+    connections++
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click()
+  const dock = page.getByRole('region', { name: 'Terminal', exact: true })
+  const panel = dock.locator('[role="tabpanel"]')
+  await expect(panel.getByText('Shared session')).toBeVisible()
+  await dock.getByRole('button', { name: 'Maximize Terminal' }).click()
+  await dock.getByRole('button', { name: 'Minimize Terminal' }).click()
+  await expect(panel).toBeHidden()
+  await expect(panel).toHaveCount(1)
+  await expect(dock.getByRole('button', { name: 'Expand Terminal' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(dock.getByRole('button', { name: 'New terminal tab' })).toBeVisible()
+  await expect(page.getByLabel('Message for Alfred')).toBeVisible()
+  expect(await dock.evaluate(el => el.clientHeight)).toBe(await dock.locator('.tool-dock-heading').evaluate(el => Math.round(el.getBoundingClientRect().height)))
+
+  const tab = (await dock.getByRole('tab', { name: 'Terminal 1' }).boundingBox())!
+  const close = (await dock.getByRole('button', { name: 'Close terminal 1' }).boundingBox())!
+  expect(close.width).toBeGreaterThanOrEqual(36)
+  expect(close.height).toBeGreaterThanOrEqual(36)
+  expect(close.x - (tab.x + tab.width)).toBeGreaterThanOrEqual(6)
+  const controls = await dock.locator('.tool-dock-heading > button, .tool-dock-actions > button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect()))
+  expect(controls).toHaveLength(3)
+  for (let i = 1; i < controls.length; i++) expect(controls[i].left - controls[i - 1].right).toBeGreaterThanOrEqual(6)
+
+  session!.send(JSON.stringify({ type: 'output', data: 'Output received while minimized' }))
+  await dock.getByRole('tab', { name: 'Terminal 1' }).click()
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('.xterm-rows')).toContainText('Output received while minimized')
+  expect(connections).toBe(1)
 })
 
 test('adds and removes an ordinary folder without deleting its files', async ({

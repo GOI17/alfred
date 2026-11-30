@@ -91,8 +91,8 @@ export function NotificationPreferences({ children }: { children: ReactNode }) {
       <p className="field-note">{t('You can change this later in Settings → Interface.', 'Puedes cambiarlo después en Ajustes → Interfaz.')}</p>
       {error && <p role="alert" className="error-text">{error}</p>}
       <div className="dialog-actions">
-        <Button variant="ghost" onClick={() => setInvite(false)}>{t('Not now', 'Ahora no')}</Button>
-        <Button disabled={!checked || busy} onClick={() => void change(true).then((saved) => { if (saved) setInvite(false) })}>{busy ? t('Saving…', 'Guardando…') : t('Enable notifications', 'Activar notificaciones')}</Button>
+        <Button cancelAction variant="ghost" onClick={() => setInvite(false)}>{t('Not now', 'Ahora no')}</Button>
+        <Button defaultAction disabled={!checked || busy} onClick={() => void change(true).then((saved) => { if (saved) setInvite(false) })}>{busy ? t('Saving…', 'Guardando…') : t('Enable notifications', 'Activar notificaciones')}</Button>
       </div>
     </Dialog>}
   </Preferences.Provider>

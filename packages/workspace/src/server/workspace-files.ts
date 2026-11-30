@@ -33,20 +33,39 @@ export async function workspaceFile(root: string, path: string, creating = false
 type BatchWriteResult = {
   saved: string[]; rejected?: boolean; failed?: string; notWritten?: string[]; error?: string
 }
+export type WorkspaceProjectScope = () => { id: string; name: string; root: string }[]
 type WorkspaceTools = {
-  list_directory: Tool<{ path: string }, { name: string; directory: boolean }[]>
+  list_directory: Tool<{ path: string }, { name: string; directory: boolean; path?: string }[]>
   read_file: Tool<{ path: string }, string>
   write_file: Tool<{ path: string; content: string }, string>
   write_files: Tool<{ files: { path: string; content: string }[] }, BatchWriteResult>
 }
-export function workspaceTools(root: string, approve: (path: string, content: string) => Promise<boolean>, options: { automatic?: boolean; signal?: AbortSignal; readPath?: (path: string) => Promise<string> } = {}): WorkspaceTools {
+export function workspaceTools(root: string, approve: (path: string, content: string) => Promise<boolean>, options: { automatic?: boolean; signal?: AbortSignal; readPath?: (path: string) => Promise<string>; projectScope?: WorkspaceProjectScope } = {}): WorkspaceTools {
   const checkStopped = () => { if (options.signal?.aborted) throw new Error('Write canceled: agent stopped.') }
+  const location = (path: string) => {
+    const projects = options.projectScope?.()
+    if (!projects) return { root, path, scoped: false }
+    if (path === '@projects' || path.startsWith('@projects/')) {
+      const [, id, ...parts] = path.split('/')
+      const project = projects.find((item) => item.id === id)
+      if (!project) throw new Error('Choose a project listed in @projects.')
+      return { root: project.root, path: parts.join('/') || '.', scoped: true }
+    }
+    if (!projects.some(project => project.root === root)) throw new Error('Choose a project listed in @projects.')
+    return { root, path, scoped: false }
+  }
+  const fileFor = async (path: string, writing = false) => {
+    const target = location(path)
+    return !writing && !target.scoped && options.readPath ? options.readPath(path) : workspaceFile(target.root, target.path, writing)
+  }
   return {
     list_directory: tool({
       description: 'List a workspace folder or an explicitly authorized external folder. Paths are relative; excludes secrets and dependencies.',
       inputSchema: z.object({ path: z.string().default('.') }),
       execute: async ({ path }) => {
-        const entries = await readdir(await (options.readPath ? options.readPath(path) : workspaceFile(root, path)), { withFileTypes: true })
+        if (options.projectScope && (path === '.' || path === '@projects' || path === '@projects/'))
+          return options.projectScope().map((project) => ({ name: project.name, directory: true, path: `@projects/${project.id}` }))
+        const entries = await readdir(await fileFor(path), { withFileTypes: true })
         return entries.filter((entry) => !privatePath(entry.name))
           .slice(0, 300).map((entry) => ({ name: entry.name, directory: entry.isDirectory() }))
       },
@@ -55,7 +74,7 @@ export function workspaceTools(root: string, approve: (path: string, content: st
       description: 'Read a workspace text file or an explicitly authorized external file (maximum 100 KB).',
       inputSchema: z.object({ path: z.string() }),
       execute: async ({ path }) => {
-        const file = await (options.readPath ? options.readPath(path) : workspaceFile(root, path))
+        const file = await fileFor(path)
         const info = await lstat(file)
         if (!info.isFile() || info.nlink > 1 || info.size > 100_000) throw new Error('The file is not a small text file; choose another file.')
         const content = await readFile(file, 'utf8')
@@ -72,15 +91,15 @@ export function workspaceTools(root: string, approve: (path: string, content: st
         checkStopped()
         if (content.includes('\0') || Buffer.byteLength(content, 'utf8') > 100_000)
           throw new Error('Each file must be text up to 100 KB.')
-        const original = await workspaceFile(root, path, true)
+        const original = await fileFor(path, true)
         const before = await fingerprint(original)
         if (!(await approve(path, content))) return 'The user rejected the write. The file was not modified.'
-        const target = await workspaceFile(root, path, true)
+        const target = await fileFor(path, true)
         if (target !== original || before !== (await fingerprint(target)))
           throw new Error('The file changed during the operation. Read it again and propose the change.')
         checkStopped()
         await writeFile(target, content, { encoding: 'utf8', flag: before === undefined ? 'wx' : 'w' })
-        await invalidateWorkspaceFiles(root)
+        await invalidateWorkspaceFiles(location(path).root)
         return `File saved: ${path}`
       },
     }),
@@ -98,7 +117,7 @@ export function workspaceTools(root: string, approve: (path: string, content: st
         for (const file of files) {
           if (file.content.includes('\0') || Buffer.byteLength(file.content, 'utf8') > 100_000)
             throw new Error('Each file must be text up to 100 KB.')
-          const target = await workspaceFile(root, file.path, true)
+          const target = await fileFor(file.path, true)
           if (targets.has(target)) throw new Error('The batch contains duplicate paths.')
           targets.add(target)
           prepared.push({ ...file, target, before: await fingerprint(target) })
@@ -108,7 +127,7 @@ export function workspaceTools(root: string, approve: (path: string, content: st
         if (!(await approve(`Batch of ${files.length} file(s)`, preview)))
           return { saved: [], rejected: true }
         const verify = async (file: typeof prepared[number]) => {
-          if (await workspaceFile(root, file.path, true) !== file.target || await fingerprint(file.target) !== file.before)
+          if (await fileFor(file.path, true) !== file.target || await fingerprint(file.target) !== file.before)
             throw new Error(`The file ${file.path} changed during the operation. Read it again and propose the batch.`)
         }
         // Validate the whole batch before the first write, then each file again.
@@ -120,7 +139,7 @@ export function workspaceTools(root: string, approve: (path: string, content: st
             checkStopped()
             await writeFile(file.target, file.content, { encoding: 'utf8', flag: file.before === undefined ? 'wx' : 'w' })
             saved.push(file.path)
-            await invalidateWorkspaceFiles(root)
+            await invalidateWorkspaceFiles(location(file.path).root)
           } catch {
             return { saved, failed: file.path, notWritten: prepared.slice(saved.length).map((item) => item.path), error: 'The batch was not completed. Files listed in saved were saved; review pending files before retrying.' }
           }

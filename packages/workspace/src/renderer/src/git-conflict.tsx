@@ -1,3 +1,4 @@
+import { DisclosureChevron } from './components/ui/icon'
 import { useGitDialog } from './git-dialog'
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
@@ -33,11 +34,11 @@ export function GitConflict({ endpoint, path, close, saved }: {
     {!source && !error && <p role="status">{t('Loading conflict…', 'Cargando conflicto…')}</p>}
     {source && <>
       {(['1', '2', '3'] as const).map(stage => <details key={stage}>
-        <summary>{stage === '1' ? t('Base', 'Base') : stage === '2' ? t('Stage 2 · current side', 'Etapa 2 · lado actual') : t('Stage 3 · incoming side', 'Etapa 3 · lado entrante')}</summary>
+        <summary className="workspace-disclosure"><DisclosureChevron />{stage === '1' ? t('Base', 'Base') : stage === '2' ? t('Stage 2 · current side', 'Etapa 2 · lado actual') : t('Stage 3 · incoming side', 'Etapa 3 · lado entrante')}</summary>
         {source.versions[stage] === null ? <p>{t('File absent in this version', 'Archivo ausente en esta versión')}</p> : <>
           <pre style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{source.versions[stage]}</pre>
           <Button size="small" variant="secondary" disabled={busy} onClick={async () => {
-            if (await confirm(t('Replace the entire result with this version?', '¿Reemplazar todo el resultado por esta versión?'))) setDraft(source.versions[stage]!)
+            if (await confirm(t('Replace the entire result with this version?', '¿Reemplazar todo el resultado por esta versión?'), t('Replace result', 'Reemplazar resultado'))) setDraft(source.versions[stage]!)
           }}>{t('Use this version', 'Usar esta versión')}</Button>
         </>}
       </details>)}
@@ -55,7 +56,7 @@ export function GitConflict({ endpoint, path, close, saved }: {
       }}>{t('Save result without staging', 'Guardar resultado sin preparar')}</Button>
     </>}
     <Button variant="secondary" disabled={busy} onClick={async () => {
-      if (!source || draft === source.content || await confirm(t('Close and discard the unsaved draft?', '¿Cerrar y descartar el borrador sin guardar?'))) close()
+      if (!source || draft === source.content || await confirm(t('Close and discard the unsaved draft?', '¿Cerrar y descartar el borrador sin guardar?'), t('Discard draft', 'Descartar borrador'))) close()
     }}>{t('Close', 'Cerrar')}</Button>
   </section>
 }

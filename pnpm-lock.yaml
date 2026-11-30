@@ -126,9 +126,15 @@ importers:
       '@atlaskit/dropdown-menu':
         specifier: 21.3.3
         version: 21.3.3(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@atlaskit/icon':
+        specifier: 38.1.0
+        version: 38.1.0(react@19.3.1)
       '@atlaskit/modal-dialog':
         specifier: 17.2.5
         version: 17.2.5(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@atlaskit/section-message':
+        specifier: 10.3.0
+        version: 10.3.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@atlaskit/select':
         specifier: 23.2.1
         version: 23.2.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -195,9 +201,6 @@ importers:
       jsqr:
         specifier: ^1.4.0
         version: 1.4.0
-      lucide-react:
-        specifier: ^1.58.0
-        version: 1.58.0(@types/react@19.3.0)(react@19.3.1)
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
@@ -402,6 +405,11 @@ packages:
     peerDependencies:
       react: ^18.2.0 || ^19.0.0
 
+  '@atlaskit/heading@8.0.0':
+    resolution: {integrity: sha512-JqgX5SVJmET1m8YYRvhdr3s+QcxqUW1oRqPb7GWZ3VMcVprEyup5fWSOL8STLPjw2WgLmnMvGdNsJyOOWadlpQ==}
+    peerDependencies:
+      react: ^18.2.0 || ^19.0.0
+
   '@atlaskit/icon@38.1.0':
     resolution: {integrity: sha512-KwcVdTnnbfQkjNT5iQlC9ZUtK2xTMHi8g3/sVI3JMKhGzrOZBPqhTE3d5WzzVfw/cxZXKkhkhrjUnCWioHBscg==}
     peerDependencies:
@@ -490,6 +498,11 @@ packages:
     resolution: {integrity: sha512-QBbFwiX2p9MwUwLmnzzQdmh9aamQb1RlaYKMsFf9ssZSq1ZXZf1REHhQ5xwPcC4P6fhBtYsgMOxTqpVaQiDLsA==}
     peerDependencies:
       react: ^18.2.0
+
+  '@atlaskit/section-message@10.3.0':
+    resolution: {integrity: sha512-r5rsgTX+uNVoNBDR9QmrQCeQ7Rz0LZhqHvei2uwjDcYQDQ5ZJnt6X/c+JNWfnB/QkvbqY3c7oyJ3e4/qmBQpog==}
+    peerDependencies:
+      react: ^18.2.0 || ^19.0.0
 
   '@atlaskit/select@23.2.1':
     resolution: {integrity: sha512-HSX/RJGbXEluGkVp8eF5CHD74mVfzJvRPkdyhHqnFxnTC7FxB3Q7/79FrxeC0Mu1w2K3kBqQEKQNex+y/q+K2Q==}
@@ -2597,15 +2610,6 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
-  lucide-react@1.58.0:
-    resolution: {integrity: sha512-hXaFNm6mk6QVtBnDGBn1YAs8j2tGUk0A4s/CpclIcczfxeXiW1rdOLVo6zCsoIih9XXsGvDODQerl749a2n7bA==}
-    peerDependencies:
-      '@types/react': '*'
-      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-
   magic-string@1.4.3:
     resolution: {integrity: sha512-z12OxmaPGE0F4xlpGdjuAUckipLpQlTAuAmyGhNoD7ODpYUzvDfvtxUbjM/jwznyP178oju/KDdyi220wNJ0RQ==}
 
@@ -3916,6 +3920,19 @@ snapshots:
       - '@types/react'
       - supports-color
 
+  '@atlaskit/heading@8.0.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@atlaskit/primitives': 22.7.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@atlaskit/react-compiler-gating': 0.2.7(react@19.3.1)
+      '@atlaskit/tokens': 20.12.0(react@19.3.1)
+      '@babel/runtime': 7.29.14
+      '@compiled/react': 1.0.2(react@19.3.1)
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - react-dom
+      - supports-color
+
   '@atlaskit/icon@38.1.0(react@19.3.1)':
     dependencies:
       '@atlaskit/react-compiler-gating': 0.2.7(react@19.3.1)
@@ -4184,6 +4201,24 @@ snapshots:
       react: 19.3.1
       scheduler: 0.23.2
       uuid: 11.1.1
+
+  '@atlaskit/section-message@10.3.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@atlaskit/button': 25.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@atlaskit/css': 1.1.8(react@19.3.1)
+      '@atlaskit/heading': 8.0.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@atlaskit/icon': 38.1.0(react@19.3.1)
+      '@atlaskit/link': 5.1.7(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@atlaskit/platform-feature-flags': 2.2.2(react@19.3.1)
+      '@atlaskit/primitives': 22.7.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@atlaskit/react-compiler-gating': 0.2.7(react@19.3.1)
+      '@atlaskit/tokens': 20.12.0(react@19.3.1)
+      '@babel/runtime': 7.29.14
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - react-dom
+      - supports-color
 
   '@atlaskit/select@23.2.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
@@ -6679,12 +6714,6 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
-
-  lucide-react@1.58.0(@types/react@19.3.0)(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-    optionalDependencies:
-      '@types/react': 19.3.0
 
   magic-string@1.4.3:
     dependencies:

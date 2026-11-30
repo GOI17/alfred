@@ -19,13 +19,13 @@
   font-size: var(--text-xs);
   text-decoration: none;
 }
-.attachment-chip > span {
+.attachment-chip > span:not([data-workspace-icon]) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.attachment-chip > svg,
+.attachment-chip > [data-workspace-icon],
 .attachment-chip > button {
   flex-shrink: 0;
 }
@@ -38,8 +38,38 @@
   border-radius: var(--radius-sm);
 }
 a.attachment-chip:hover,
+button.attachment-chip:hover,
 .attachment-chip > button:hover {
   background: var(--accent);
+}
+button.attachment-chip,
+.attachment-preview-actions > a { min-height: 36px; }
+.workspace-dialog.attachment-preview { width: min(800px, calc(100% - 24px)); }
+.attachment-preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: min(65dvh, 640px);
+  margin-inline: auto;
+  object-fit: contain;
+}
+.attachment-preview-text {
+  margin: 0;
+  max-height: 60dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--ds-space-150, 12px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.attachment-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--ds-space-200, 16px);
 }
 .attachment-controls {
   display: flex;
@@ -66,6 +96,8 @@ a.attachment-chip:hover,
   pointer-events: none;
 }
 @media (pointer: coarse) {
+  button.attachment-chip,
+  .attachment-preview-actions > a { min-height: var(--control-touch, 44px); }
   .attachment-chip > button {
     width: 44px;
     height: 44px;

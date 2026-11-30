@@ -63,6 +63,43 @@ it('requires authentication, checks origins, and never returns provider secrets'
     'test-provider-secret',
   )
 })
+it('searches and previews all five projects from every workspace conversation', async () => {
+  const { app, cookie, root, service } = await setup()
+  const projects = []
+  for (let index = 0; index < 6; index++) {
+    const folder = join(root, `member-${index}`)
+    await mkdir(folder)
+    await writeFile(join(folder, 'shared.txt'), `contents from member ${index}`)
+    projects.push(await service.addProject(folder))
+  }
+  const members = projects.slice(0, 5)
+  const workspaceGroupId = randomUUID()
+  const projectIds = members.map(project => project.id)
+  // A legacy chat has its working directory in a different member project.
+  const legacy = await service.addConversation(members[3].id, members[3].path, workspaceGroupId)
+  const create = await app.inject({ method: 'POST', url: '/api/conversations', headers: { cookie }, payload: { workspaceGroupId, projectIds } })
+  expect(create.statusCode).toBe(200)
+  const chat = create.json()
+  for (const id of [chat.id, legacy.id]) {
+    expect(service.conversation(id).workspaceProjectIds).toEqual(projectIds)
+    const base = `/api/conversations/${id}`
+    const get = (url: string) => app.inject({ url: base + url, headers: { cookie } })
+    const paths = projectIds.map(projectId => `@projects/${projectId}`)
+    expect((await get('/viewer/tree')).json().entries.map((entry: { path: string }) => entry.path)).toEqual(paths)
+    expect((await get('/files?query=shared')).json().files).toEqual(paths.map(path => `${path}/shared.txt`))
+    const content = (path: string) => get(`/viewer/content?path=${encodeURIComponent(path)}`)
+    for (const [index, path] of paths.entries()) {
+      expect((await content(`${path}/shared.txt`)).json()).toEqual({ content: `contents from member ${index}` })
+    }
+    expect((await content(`@projects/${projects[5].id}/shared.txt`)).statusCode).toBe(400)
+  }
+  await service.removeProject(members[0].id)
+  for (const id of [chat.id, legacy.id]) {
+    expect(service.conversation(id).workspaceProjectIds).toEqual(projectIds.slice(1))
+    const removed = encodeURIComponent(`@projects/${members[0].id}/shared.txt`)
+    expect((await app.inject({ url: `/api/conversations/${id}/viewer/content?path=${removed}`, headers: { cookie } })).statusCode).toBe(400)
+  }
+})
 it('derives project names without accepting files', async () => {
   const { app, cookie, root, repository } = await setup()
   const folder = join(root, 'My folder')

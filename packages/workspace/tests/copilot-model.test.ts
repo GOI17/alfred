@@ -89,7 +89,7 @@ it.each(routes)('selects and streams $id through its advertised $endpoint API', 
   providerModels(app, service)
   cleanup.push(() => app.close())
   const { requests } = mockCopilot()
-  const selected = await app.inject({ method: 'PUT', url: '/api/providers/copilot/model', payload: { model: id } })
+  const selected = await app.inject({ method: 'PUT', url: '/api/providers/copilot/model', payload: { model: id, ...(endpoint !== '/chat/completions' ? { reasoningEffort: 'high' } : {}) } })
   expect(selected.statusCode).toBe(200)
   await service.chat.start(conversation.id, 'Say OK', 'copilot')
   await expect.poll(() => service.state().agents[conversation.id]?.status).toBe('idle')
@@ -100,7 +100,8 @@ it.each(routes)('selects and streams $id through its advertised $endpoint API', 
   expect(requests[0].headers.get('X-Initiator')).toBe('user')
   expect(requests[0].headers.get('Openai-Intent')).toBe('conversation-edits')
   expect(requests[0].headers.has('x-api-key')).toBe(false)
-  if (endpoint === '/responses') expect(requests[0].body.store).toBe(false)
+  if (endpoint === '/responses') expect(requests[0].body).toMatchObject({ store: false, reasoning: { effort: 'high' } })
+  if (endpoint === '/v1/messages') expect(requests[0].body).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'high' } })
 })
 
 it.each(routes)('preserves tool continuations and vision headers for $id', async ({ id, endpoint }) => {
@@ -127,7 +128,11 @@ it('keeps the catalog aligned with enabled, usable models and advertised APIs', 
     { id: 'no-tools', capabilities: { type: 'chat', supports: { tool_calls: false } } },
     { id: 'no-stream', capabilities: { type: 'chat', supports: { streaming: false } } },
   ])
-  expect(await copilotModels(session)).toEqual(routes.map((route) => ({ ...route, name: route.id })).sort((a, b) => a.name.localeCompare(b.name)))
+  expect(await copilotModels(session)).toEqual([
+    { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6', endpoint: '/v1/messages', reasoningEfforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', endpoint: '/chat/completions' },
+    { id: 'gpt-5.4', name: 'gpt-5.4', endpoint: '/responses', reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh'] },
+  ])
   await expect(copilotModel('test-github-token', 'disabled')).rejects.toThrow('not enabled')
 })
 
@@ -139,9 +144,9 @@ it('honors explicit Chat Completions metadata even for GPT-5 models', async () =
 it('uses legacy routing only when endpoint metadata is absent', async () => {
   mockCopilot([{ id: 'gpt-5.4' }, { id: 'gpt-5-mini' }, { id: 'claude-sonnet-4.6' }])
   expect(await copilotModels(session)).toEqual([
-    { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6', endpoint: '/v1/messages' },
-    { id: 'gpt-5-mini', name: 'gpt-5-mini', endpoint: '/chat/completions' },
-    { id: 'gpt-5.4', name: 'gpt-5.4', endpoint: '/responses' },
+    { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6', endpoint: '/v1/messages', reasoningEfforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'gpt-5-mini', name: 'gpt-5-mini', endpoint: '/chat/completions', reasoningEfforts: ['minimal', 'low', 'medium', 'high'] },
+    { id: 'gpt-5.4', name: 'gpt-5.4', endpoint: '/responses', reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh'] },
   ])
 })
 

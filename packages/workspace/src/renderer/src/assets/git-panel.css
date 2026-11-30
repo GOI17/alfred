@@ -285,7 +285,7 @@
   cursor: wait;
   opacity: 0.6;
 }
-.git-file-list li > svg {
+.git-file-list li > [data-workspace-icon] {
   color: var(--primary);
   margin: 0 9px;
 }
@@ -381,10 +381,12 @@
   flex-shrink: 0;
 }
 .git-operation-result summary {
+  list-style: none;
   cursor: pointer;
   color: var(--primary);
 }
-.git-operation-result summary svg {
+.git-operation-result summary::-webkit-details-marker { display: none; }
+.git-operation-result summary [data-workspace-icon] {
   vertical-align: middle;
   margin-right: var(--ds-space-075, 6px);
 }
@@ -467,8 +469,8 @@
 .git-change-card { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-muted); }
 .patch-heading { display: flex; gap: 6px; align-items: center; width: 100%; padding: 10px 12px; background: transparent; border: 0; text-align: left; color: var(--foreground); cursor: pointer; }
 .patch-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.patch-heading svg { margin-left: auto; flex-shrink: 0; }
-.patch-heading[aria-expanded=true] svg { transform: rotate(180deg); }
+.patch-heading [data-workspace-icon] { margin-left: auto; flex-shrink: 0; }
+.patch-heading[aria-expanded=true] [data-workspace-icon] { transform: rotate(180deg); }
 .patch-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
 .patch-lines { width: max-content; min-width: 100%; }
 .patch-line { display: flex; white-space: pre; font: 12px/1.7 monospace; tab-size: 4; border-left: 3px solid transparent; }

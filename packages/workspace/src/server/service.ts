@@ -69,8 +69,28 @@ export class WorkspaceService {
     if (!item) throw new Error('Conversation not found.')
     return item
   }
+  workspaceMembers(conversation: Conversation) {
+    return (conversation.workspaceProjectIds ?? [conversation.projectId]).flatMap(id => {
+      const project = this.store.project(id)
+      return project ? [project] : []
+    })
+  }
   async workspace(conversation: Conversation) {
+    if (conversation.workspaceGroupId && !this.workspaceMembers(conversation).some(project => project.id === conversation.projectId))
+      throw new Error('No working directory in the workspace. Add an open project to continue.')
     return git.verifyWorkspace(this.project(conversation.projectId), conversation.workspacePath)
+  }
+  private resetToolPanes(layout: Layout): Layout {
+    return layout.type === 'split'
+      ? { ...layout, children: [this.resetToolPanes(layout.children[0]), this.resetToolPanes(layout.children[1])] }
+      : layout.kind === 'chat' ? layout : { ...layout, id: randomUUID() }
+  }
+  private moveWorkspaceAnchor(chat: Conversation, project?: { id: string; path: string }) {
+    if (project) {
+      chat.projectId = project.id
+      chat.workspacePath = project.path
+    }
+    chat.layout = this.resetToolPanes(chat.layout)
   }
   mutate<T>(change: () => Promise<T>) {
     const operation = this.mutations.then(change)
@@ -88,22 +108,52 @@ export class WorkspaceService {
       return project
     })
   }
-  async addConversation(projectId: string, workspacePath: string) {
+  private async createConversation(projectId: string, workspacePath: string, workspaceGroupId?: string, workspaceProjectIds?: string[]) {
+    const path = await git.verifyWorkspace(this.project(projectId), workspacePath)
+    const conversation: Conversation = {
+      id: randomUUID(),
+      projectId,
+      workspacePath: path,
+      ...(workspaceGroupId ? { workspaceGroupId } : {}),
+      ...(workspaceProjectIds ? { workspaceProjectIds } : {}),
+      title: 'New conversation',
+      createdAt: new Date().toISOString(),
+      layout: { type: 'pane', id: randomUUID(), kind: 'chat' },
+      messages: [],
+    }
+    if (workspaceGroupId && workspaceProjectIds)
+      await this.updateWorkspaceProjects(workspaceGroupId, workspaceProjectIds, false, conversation)
+    else await this.store.update((db) => { db.conversations.push(conversation) })
+    return conversation
+  }
+  addConversation(projectId: string, workspacePath: string, workspaceGroupId?: string) {
+    return this.mutate(() => this.createConversation(projectId, workspacePath, workspaceGroupId))
+  }
+  addWorkspaceConversation(groupId: string, projectIds: string[], workingDirectory?: { projectId: string; path: string }) {
     return this.mutate(async () => {
-      const path = await git.verifyWorkspace(this.project(projectId), workspacePath)
-      const conversation: Conversation = {
-        id: randomUUID(),
-        projectId,
-        workspacePath: path,
-        title: 'New conversation',
-        createdAt: new Date().toISOString(),
-        layout: { type: 'pane', id: randomUUID(), kind: 'chat' },
-        messages: [],
+      const members = [...new Set(projectIds)].map((id) => this.project(id))
+      // Keep one working directory for tools that require a cwd. It is not
+      // the scope of the conversation's file tools.
+      const anchor = workingDirectory ? members.find((item) => item.id === workingDirectory.projectId) : members[0]
+      if (!anchor) throw new Error('The working directory must belong to a workspace project.')
+      return this.createConversation(anchor.id, workingDirectory?.path || anchor.path, groupId, members.map(project => project.id))
+    })
+  }
+  setWorkspaceProjects(groupId: string, projectIds: string[], legacyOnly = false) {
+    return this.mutate(() => this.updateWorkspaceProjects(groupId, [...new Set(projectIds)].map((id) => this.project(id).id), legacyOnly))
+  }
+  private async updateWorkspaceProjects(groupId: string, members: string[], legacyOnly: boolean, newChat?: Conversation) {
+    const chats = this.store.get().conversations.filter(chat => chat.workspaceGroupId === groupId && (!legacyOnly || chat.workspaceProjectIds === undefined))
+    const moved = new Set(chats.filter(chat => !members.includes(chat.projectId) && (members.length || chat.workspaceProjectIds?.length !== 0)).map(chat => chat.id))
+    for (const chat of chats) if (moved.has(chat.id)) await this.dispose(chat)
+    const affected = new Set(chats.map(chat => chat.id))
+    const next = members[0] ? this.project(members[0]) : undefined
+    await this.store.update(db => {
+      for (const chat of db.conversations) if (affected.has(chat.id)) {
+        chat.workspaceProjectIds = members
+        if (moved.has(chat.id)) this.moveWorkspaceAnchor(chat, next)
       }
-      await this.store.update((db) => {
-        db.conversations.push(conversation)
-      })
-      return conversation
+      if (newChat) db.conversations.push(newChat)
     })
   }
   async directorySuggestions(id: string, input: string) {
@@ -149,20 +199,19 @@ export class WorkspaceService {
       const path = await realpath(resolve(before.workspacePath, expanded))
       const inspected = await git.inspectProject(path)
       const project = this.store.get().projects.find((item) => item.path === inspected.path) || inspected
+      if (before.workspaceGroupId && !this.workspaceMembers(before).some(member => member.id === project.id))
+        throw new Error('The working directory must belong to a workspace project.')
       await git.verifyWorkspace(project, path)
       // Validate everything before closing tools or persisting the new workspace.
       if (this.chat.isRunning(id) || this.conversation(id).queue?.length)
         throw new Error('Stop the agent and clear queued messages before changing folders.')
       await this.dispose(before)
-      const resetTools = (layout: Layout): Layout => layout.type === 'split'
-        ? { ...layout, children: [resetTools(layout.children[0]), resetTools(layout.children[1])] }
-        : layout.kind === 'chat' ? layout : { ...layout, id: randomUUID() }
       await this.store.update((db) => {
         const current = db.conversations.find((item) => item.id === id)!
         if (!db.projects.some((item) => item.id === project.id)) db.projects.push(project)
         current.projectId = project.id
         current.workspacePath = path
-        current.layout = resetTools(current.layout)
+        current.layout = this.resetToolPanes(current.layout)
         current.messages.push({ id: randomUUID(), role: 'assistant', text: `Working directory: ${path}`, createdAt: new Date().toISOString(), notes: [] })
       })
     })
@@ -189,7 +238,15 @@ export class WorkspaceService {
         await this.dispose(item)
       await this.store.update((db) => {
         db.projects = db.projects.filter((item) => item.id !== id)
-        db.conversations = db.conversations.filter((item) => item.projectId !== id)
+        db.conversations = db.conversations.filter(item => item.projectId !== id || item.workspaceGroupId)
+        for (const chat of db.conversations) if (chat.workspaceGroupId) {
+          if (chat.workspaceProjectIds || chat.projectId === id)
+            chat.workspaceProjectIds = (chat.workspaceProjectIds ?? [chat.projectId]).filter(member => member !== id)
+          if (chat.projectId === id) {
+            const next = db.projects.find(project => chat.workspaceProjectIds?.includes(project.id))
+            this.moveWorkspaceAnchor(chat, next)
+          }
+        }
       })
     })
   }
@@ -209,9 +266,10 @@ export class WorkspaceService {
       await git.removeWorktree(this.project(projectId), path)
       for (const item of conversations) await this.dispose(item)
       await this.store.update((db) => {
-        db.conversations = db.conversations.filter(
-          (item) => !conversations.some((removed) => removed.id === item.id),
-        )
+        const affected = new Set(conversations.map(chat => chat.id))
+        db.conversations = db.conversations.filter(chat => chat.workspaceGroupId || !affected.has(chat.id))
+        for (const chat of db.conversations) if (affected.has(chat.id))
+          this.moveWorkspaceAnchor(chat, this.project(projectId))
       })
       this.worktreeVersion++
     })

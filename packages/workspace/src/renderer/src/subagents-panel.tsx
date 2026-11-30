@@ -1,3 +1,4 @@
+import { DisclosureChevron } from './components/ui/icon'
 import { useEffect, useState } from 'react'
 import type { HarnessProjection, Subagent } from '../../shared/subagents'
 import { useUI } from './ui-preferences'
@@ -17,11 +18,11 @@ export function SubagentsPanel({ projections = [] }: { projections?: HarnessProj
   function agentView(agent: Subagent, agents: Subagent[], depth = 0) {
     return <div key={agent.id}>
       <details className="subagent-card" style={{ marginInlineStart: Math.min(depth, 6) * 12 }}>
-        <summary><strong>{agent.name}</strong> <span className="subagent-status">{agent.status}</span></summary>
+        <summary className="workspace-disclosure"><DisclosureChevron /><strong>{agent.name}</strong> <span className="subagent-status">{agent.status}</span></summary>
         <div className="subagent-detail">
           <small>ID: {agent.id}{agent.parentId && <> · {t('Parent', 'Padre')}: {agent.parentId}</>}</small>
           <p>{agent.task}</p>
-          {!!agent.activity.length && <details><summary>{t('Activity', 'Actividad')} · {agent.activity.length}</summary>
+          {!!agent.activity.length && <details><summary className="workspace-disclosure"><DisclosureChevron />{t('Activity', 'Actividad')} · {agent.activity.length}</summary>
             <ol>{agent.activity.map((entry) => <li key={entry.id}>
               <small>{entry.kind}{entry.tool && ` · ${entry.tool}`}{entry.timestamp && <> · <time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(language)}</time></>}</small>
               <pre>{entry.text}</pre>
@@ -37,7 +38,7 @@ export function SubagentsPanel({ projections = [] }: { projections?: HarnessProj
     <h3>{t('Subagents', 'Subagentes')}</h3>
     <p className="subagents-note">{t('Read-only view. Managed by the harness.', 'Vista de solo lectura. Gestionados por el harness.')}</p>
     {projections.map((projection) => <details key={projection.harnessId} open className="harness-projection">
-      <summary><strong>{projection.harnessId}</strong> · {projection.agents.length} · r{projection.revision}</summary>
+      <summary className="workspace-disclosure"><DisclosureChevron /><strong>{projection.harnessId}</strong> · {projection.agents.length} · r{projection.revision}</summary>
       <p className="subagents-note"><time dateTime={projection.receivedAt}>{t('Last update', 'Última actualización')}: {new Date(projection.receivedAt).toLocaleString(language)}</time>
         {now - Date.parse(projection.receivedAt) > HARNESS_STALE_MS && <span role="status"> · {t('No recent updates; harness connection unconfirmed. Showing last reported state.', 'Sin actualizaciones recientes; conexión del harness sin confirmar. Se muestra el último estado reportado.')}</span>}
       </p>

@@ -1,14 +1,27 @@
 :root {
   color-scheme: light;
-  --background: var(--ds-surface-sunken, #F8F8F8);
-  --surface: var(--ds-surface, #FFFFFF);
-  --surface-muted: var(--ds-surface-sunken, #F8F8F8);
+  /* Alfred identity. Atlaskit still supplies typography and semantic states. */
+  --alfred-frame: #F0F2F8;
+  --alfred-canvas: #FCFCFE;
+  --alfred-raised: #FFFFFF;
+  --alfred-recessed: #F3F4FA;
+  --alfred-hover: #E6E9F2;
+  --alfred-selected: #EBE9FF;
+  --alfred-indigo: #5048D5;
+  --alfred-indigo-hover: #433BBE;
+  --alfred-indigo-pressed: #38309F;
+  --alfred-on-indigo: #FFFFFF;
+  --alfred-halo: #6654EA38;
+  --alfred-elevation: 0 4px 18px #252B5814;
+  --background: var(--alfred-frame);
+  --surface: var(--alfred-canvas);
+  --surface-muted: var(--alfred-recessed);
   --foreground: var(--ds-text, #292A2E);
   --muted: var(--ds-text-subtle, #505258);
   --border: var(--ds-border, #0B120E24);
   --control-border: var(--ds-border-bold, #7D818A);
-  --focus-ring: var(--ds-border-focused, #4688EC);
-  --focus-ring-inverse: var(--ds-border-focused, #4688EC);
+  --focus-ring: var(--alfred-indigo);
+  --focus-ring-inverse: var(--alfred-indigo);
   --terminal-focus-ring: var(--ds-border-focused, #4688EC);
   --control-height: var(--ds-space-400, 32px);
   --control-compact: var(--ds-space-300, 24px);
@@ -18,13 +31,13 @@
   --motion-panel: 200ms;
   --motion-loading: 1400ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
-  --primary: var(--ds-background-brand-bold, #1868DB);
-  --primary-foreground: var(--ds-text-inverse, #FFFFFF);
-  --accent: var(--ds-background-selected, #E9F2FE);
-  --sidebar: var(--ds-surface, #FFFFFF);
+  --primary: var(--alfred-indigo);
+  --primary-foreground: var(--alfred-on-indigo);
+  --accent: var(--alfred-selected);
+  --sidebar: var(--alfred-frame);
   --sidebar-foreground: var(--ds-text, #292A2E);
   --sidebar-muted: var(--ds-text-subtle, #505258);
-  --sidebar-active: var(--ds-background-selected, #E9F2FE);
+  --sidebar-active: var(--alfred-selected);
   --sidebar-border: var(--ds-border, #0B120E24);
   --terminal: var(--ds-surface, #FFFFFF);
   --terminal-foreground: var(--ds-text, #292A2E);
@@ -48,6 +61,21 @@
   --radius: var(--ds-radius-medium, 8px);
   --radius-lg: var(--ds-radius-large, 12px);
   --shadow-dialog: var(--ds-shadow-overlay, 0 8px 12px var(--overlay));
+}
+:root[data-color-mode='dark'] {
+  color-scheme: dark;
+  --alfred-frame: #10121A;
+  --alfred-canvas: #171A24;
+  --alfred-raised: #202432;
+  --alfred-recessed: #151822;
+  --alfred-hover: #262A38;
+  --alfred-selected: #2C284C;
+  --alfred-indigo: #A69BFF;
+  --alfred-indigo-hover: #B9AFFF;
+  --alfred-indigo-pressed: #9485F4;
+  --alfred-on-indigo: #151222;
+  --alfred-halo: #9485F44D;
+  --alfred-elevation: 0 4px 18px #04051066;
 }
 * {
   box-sizing: border-box;
@@ -131,6 +159,22 @@ pre {
 svg {
   flex-shrink: 0;
 }
+[data-workspace-icon] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--workspace-icon-size);
+  height: var(--workspace-icon-size);
+  line-height: 0;
+  vertical-align: middle;
+}
+[data-workspace-icon] > span,
+[data-workspace-icon] > span > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 ::selection {
   background: var(--accent);
   color: var(--foreground);
@@ -167,7 +211,15 @@ svg {
   text-underline-offset: 4px;
   font-size: var(--text-sm);
 }
-/* Atlassian owns appearance; only responsive geometry is adapted here. */
+/* Keep Atlaskit interaction states; tint only our primary buttons. */
+@media (forced-colors: none) {
+  button[data-alfred-primary] {
+    --ds-background-brand-bold: var(--primary);
+    --ds-background-brand-bold-hovered: var(--alfred-indigo-hover);
+    --ds-background-brand-bold-pressed: var(--alfred-indigo-pressed);
+    --ds-text-inverse: var(--primary-foreground);
+  }
+}
 :is(button, a)[data-alfred-button] {
   display: inline-flex;
   align-items: center;
@@ -211,7 +263,7 @@ button[data-alfred-button='action-row'] > span,
 button[data-alfred-button='action-row'] .alfred-button-content {
   width: 100%; justify-content: flex-start; text-align: start;
 }
-button[data-alfred-button='action-row'][aria-pressed='true'] { background: var(--ds-background-selected, var(--surface-muted)); }
+button[data-alfred-button='action-row'][aria-pressed='true'] { background: var(--accent); }
 :is(button, a)[data-alfred-button] svg { flex-shrink: 0; }
 :is(button, a)[data-alfred-button='icon'] { width: var(--control-compact); padding: 0; }
 :is(button, a)[data-alfred-button='small'] { min-height: var(--control-compact); }
@@ -354,7 +406,7 @@ form > label + label {
   line-height: 1;
 }
 .brand-mark > span {
-  color: var(--success);
+  color: var(--primary);
 }
 .brand-subtitle {
   display: block;
@@ -472,7 +524,7 @@ form > label + label {
   color: var(--sidebar-foreground);
 }
 .workspace-row:hover,
-.conversation-row:hover,
+.conversation-row:hover { background: var(--alfred-hover); }
 .conversation-row[data-active='true'] {
   background: var(--sidebar-active);
 }
@@ -496,6 +548,7 @@ form > label + label {
 .new-conversation {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--ds-space-100, 8px);
   background: transparent;
   border: 1px solid var(--sidebar-border);
@@ -505,8 +558,12 @@ form > label + label {
   font-size: var(--text-sm);
   text-align: left;
 }
-.new-conversation > span {
-  margin-left: auto;
+.new-conversation-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.new-conversation > [data-workspace-icon] {
   color: var(--sidebar-muted);
 }
 .new-conversation:hover {
@@ -524,7 +581,7 @@ form > label + label {
   font-size: var(--text-xs);
   padding: 10px;
 }
-.conversation-row > button:first-child > svg {
+.conversation-row > button:first-child > :is(svg, [data-workspace-icon]) {
   color: var(--sidebar-muted);
 }
 .sidebar-empty {
@@ -658,6 +715,7 @@ form > label + label {
   margin-bottom: var(--ds-space-400, 32px);
   display: grid;
   place-items: center;
+  background: radial-gradient(ellipse closest-side, var(--alfred-halo), transparent);
 }
 .start-orbit:before {
   content: '';
@@ -740,7 +798,7 @@ form > label + label {
 }
 .panel-tools {
   display: flex;
-  gap: 3px;
+  gap: var(--ds-space-075, 6px);
   align-items: center;
 }
 .layout-root {
@@ -829,6 +887,7 @@ form > label + label {
 }
 .welcome-symbol {
   display: inline-flex;
+  box-shadow: 0 0 32px var(--alfred-halo);
   padding: 14px;
   background: var(--accent);
   border-radius: 16px;
@@ -955,18 +1014,10 @@ form > label + label {
   color: var(--muted);
 }
 .approval-card {
-  border: 1px solid var(--border);
-  background: var(--surface-muted);
-  border-radius: var(--radius);
-  padding: 17px;
   margin: 15px 0;
-  font-size: var(--text-sm);
 }
-.approval-card > div:first-child {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-100, 8px);
-  margin-bottom: 10px;
+.approval-card [data-testid='approval-section-message--content'] {
+  min-width: 0;
 }
 .approval-card pre {
   overflow: auto;
@@ -1580,3 +1631,37 @@ form > label + label {
 @media (max-width: 700px), (pointer: coarse) {
   .ads-select [class*="control"], .ads-select [class*="option"] { min-height: var(--control-touch); }
 }
+
+/* Center the modal against the viewport, not the opening pane. */
+.workspace-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(600px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 3vw, 24px) clamp(12px, 3vw, 24px) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--alfred-raised);
+  color: var(--foreground);
+  box-shadow: var(--shadow-dialog);
+}
+.workspace-dialog::backdrop { background: var(--overlay); }
+.workspace-dialog-description { white-space: pre-line; }
+.workspace-dialog fieldset > button { margin-block: 4px; margin-inline-end: 8px; }
+.workspace-dialog button[aria-keyshortcuts] kbd {
+  display: inline-flex;
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: .75em;
+  font-weight: 500;
+}
+
+.workspace-disclosure { list-style: none; cursor: pointer; }
+.workspace-disclosure::-webkit-details-marker { display: none; }
+.workspace-disclosure-chevron { margin-inline-end: var(--ds-space-050, 4px); }
+details[open] > .workspace-disclosure > .workspace-disclosure-chevron { transform: rotate(90deg); }

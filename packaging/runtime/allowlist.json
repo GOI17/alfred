@@ -95,7 +95,6 @@
     "jose": "6.2.12",
     "jsonc-parser": "3.3.1",
     "jsqr": "1.4.0",
-    "lucide-react": "1.58.0",
     "node-pty": "1.1.0",
     "nodemailer": "9.1.1",
     "pg": "8.22.0",

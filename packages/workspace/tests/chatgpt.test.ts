@@ -3,6 +3,8 @@ import { generateKeyPair, exportJWK, SignJWT } from 'jose'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { readFile, rm } from 'node:fs/promises'
+import { openAIOptions } from '../src/server/chat-recovery.js'
+import { generateText } from 'ai'
 import { WorkspaceService } from '../src/server/service.js'
 import { gitFixture } from './fixtures.js'
 
@@ -56,6 +58,7 @@ it.each(['valid', 'wrong-nonce', 'wrong-audience', 'expired'])(
       .setExpirationTime(scenario === 'expired' ? Math.floor(Date.now() / 1000) - 60 : '5m')
       .sign(privateKey)
     const originalFetch = globalThis.fetch
+    const requests: unknown[] = []
     let refreshes = 0,
       revoked = false
     vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -97,10 +100,15 @@ it.each(['valid', 'wrong-nonce', 'wrong-audience', 'expired'])(
       if (url.endsWith('/models'))
         return Response.json({
           models: [
-            { slug: 'test-model', display_name: 'Test model', visibility: 'list' },
+            { slug: 'test-model', display_name: 'Test model', visibility: 'list', supported_reasoning_efforts: [{ effort: 'max' }], additional_speed_tiers: ['fast'] },
+            { slug: 'gpt-6-astra', display_name: 'GPT-6 Astra', visibility: 'list' },
             { slug: 'hidden-model', display_name: 'Hidden', visibility: 'hide' },
           ],
         })
+      if (url.endsWith('/responses') && input instanceof Request) {
+        requests.push(await input.json())
+        return Response.json({ error: { message: 'Test upstream rejection', type: 'invalid_request_error' } }, { status: 400 })
+      }
       if (url.endsWith('test-revoke')) {
         revoked = true
         return new Response(null, { status: 200 })
@@ -122,10 +130,25 @@ it.each(['valid', 'wrong-nonce', 'wrong-audience', 'expired'])(
     const accountId = service.chatgpt.state().active
     if (!accountId) throw new Error('Missing active account')
     const [models] = await Promise.all([service.chatgpt.models(), service.chatgpt.models()])
-    expect(models.map((model) => model.slug)).toEqual(['test-model'])
+    expect(models.map((model) => model.slug)).toEqual(['test-model', 'gpt-6-astra'])
     expect(refreshes).toBe(1)
     await service.chatgpt.select(accountId, 'test-model')
     expect(service.state().providers).toContainEqual({ id: 'chatgpt', model: 'test-model' })
+    await expect(service.chatgpt.select(accountId, 'test-model', 'max', 'ultrafast')).rejects.toThrow('selected speed')
+    await service.chatgpt.select(accountId, 'test-model', 'max', 'fast')
+    expect(service.state().providers).toContainEqual({ id: 'chatgpt', model: 'test-model', reasoningEffort: 'max', serviceTier: 'fast' })
+    await service.chatgpt.select(accountId, 'gpt-6-astra', 'high', 'fast')
+    const astra = { id: 'chatgpt', model: 'gpt-6-astra', reasoningEffort: 'high', serviceTier: 'fast' } as const
+    expect(service.state().providers).toContainEqual(astra)
+    await expect(generateText({
+      model: await service.chatgpt.model(), prompt: 'test prompt', maxRetries: 0,
+      providerOptions: openAIOptions(service.state().providers.find(provider => provider.id === 'chatgpt')),
+    })).rejects.toThrow('Test upstream rejection')
+    expect(requests).toEqual([expect.objectContaining({
+      model: 'gpt-6-astra', reasoning: expect.objectContaining({ effort: 'high' }), service_tier: 'fast',
+    })])
+    await service.chatgpt.select(accountId, 'gpt-6-astra', null, null)
+    expect(service.state().providers).toContainEqual({ id: 'chatgpt', model: 'gpt-6-astra' })
     expect(JSON.stringify(service.state())).not.toContain('test-private')
     expect(await readFile(join(root, 'data', 'workspace.json'), 'utf8')).not.toContain(
       'test-private',

@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify'
-import { relative, sep } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 import { z } from 'zod'
 import type { WorkspaceService } from './service.js'
+import { listWorkspaceFiles } from './workspace-files.js'
+import { verifyWorkspace } from './git.js'
 import { ExternalFiles } from './external-files.js'
 import { isLoopback } from './local-access.js'
 import { pickNativeFolder } from './native-folder-picker.js'
@@ -14,13 +16,34 @@ export function externalFileRoutes(app: FastifyInstance, service: WorkspaceServi
     return { id, root: await service.workspace(service.conversation(id)) }
   }
   app.get('/api/conversations/:id/files', async (request, reply) => {
-    const { id, root } = await context(request.params)
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const chat = service.conversation(id)
     const { query } = z.object({ query: z.string().max(4096).default('') }).parse(request.query)
     const controller = new AbortController()
     const abort = () => controller.abort()
     reply.raw.on('close', abort)
     reply.header('Cache-Control', 'no-store')
-    try { return await files.search(id, root, query, controller.signal) }
+    try {
+      if (chat.workspaceGroupId && !isAbsolute(query) && !query.split(/[\\/]/).includes('..')) {
+        const [, projectId, ...parts] = query.split('/')
+        const scoped = query.startsWith('@projects/')
+        const members = service.workspaceMembers(chat).filter(item => !scoped || item.id === projectId)
+        const results = await Promise.allSettled(members.map(async project => {
+          const root = await verifyWorkspace(project, project.path)
+          const matches = await listWorkspaceFiles(root, scoped ? parts.join('/') : query, controller.signal)
+          return { ...matches, files: matches.files.map(path => `@projects/${project.id}/${path}`) }
+        }))
+        controller.signal.throwIfAborted()
+        const matches = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+        if (!matches.length && results[0]?.status === 'rejected') throw results[0].reason
+        // Interleave roots so a large repository cannot hide the others.
+        const paths: string[] = []
+        for (let i = 0; i < 100 && paths.length <= 100; i++)
+          for (const match of matches) if (match.files[i]) paths.push(match.files[i])
+        return { files: paths.slice(0, 100), truncated: paths.length > 100 || matches.some(match => match.truncated) }
+      }
+      return await files.search(id, await service.workspace(chat), query, controller.signal)
+    }
     finally { reply.raw.off('close', abort) }
   })
   app.post('/api/conversations/:id/files/authorize', async request => {

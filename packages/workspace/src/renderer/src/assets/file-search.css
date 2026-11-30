@@ -3,6 +3,10 @@
 .file-search-result { padding: var(--ds-space-100, 8px) 10px; font-family: monospace; font-size: 12px; overflow-wrap: anywhere; cursor: pointer; border-radius: 4px; }
 .file-search-result:hover, .file-search-result[aria-selected='true'] { background: var(--accent); }
 
-.workspace-search-filters { display: flex; flex-wrap: wrap; gap: var(--ds-space-050, 4px); margin-bottom: var(--ds-space-100, 8px); }
+.workspace-search-filters { display: flex; flex-wrap: wrap; gap: var(--ds-space-100, 8px); margin-bottom: var(--ds-space-100, 8px); }
 .workspace-search-heading { padding: var(--ds-space-100, 8px); font-weight: 600; }
-.file-search-result small { display: block; overflow-wrap: anywhere; }
+.file-search-result:has(> small) { font-size: var(--text-sm); line-height: 1.4; }
+.file-search-result small { display: block; margin-top: var(--ds-space-050, 4px); font-size: 0.75rem; overflow-wrap: anywhere; }
+
+.command-palette-option { display: flex; align-items: center; gap: 8px; }
+.command-palette-option > [data-workspace-icon] { flex: 0 0 auto; }

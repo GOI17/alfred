@@ -11,19 +11,19 @@ function read(): Record<string, Selection> {
   } catch { return {} }
 }
 /** Store only navigation metadata, never message contents or credentials. */
-export function useSpaceMemory(state: PublicState | undefined, projectId: string, conversationId: string, workspacePath: string) {
+export function useSpaceMemory(state: PublicState | undefined, projectId: string, conversationId: string, workspacePath: string, isProjectChat: (chat: PublicState['conversations'][number]) => boolean) {
   const memory = useRef(read())
   useEffect(() => {
     if (!state) return
-    const current = state.conversations.find((item) => item.id === conversationId && item.projectId === projectId && item.workspacePath === workspacePath)
+    const current = state.conversations.find((item) => item.id === conversationId && item.projectId === projectId && item.workspacePath === workspacePath && isProjectChat(item))
     if (current) memory.current[projectId] = { conversationId, workspacePath }
     const valid = new Set(state.projects.map((item) => item.id))
     for (const id of Object.keys(memory.current)) if (!valid.has(id)) delete memory.current[id]
     try { localStorage.setItem(key, JSON.stringify(memory.current)) } catch { /* Session memory remains available. */ }
-  }, [state, projectId, conversationId, workspacePath])
+  }, [state, projectId, conversationId, workspacePath, isProjectChat])
   return (id: string): Selection => {
     const saved = memory.current[id]
-    const chats = state?.conversations.filter((item) => item.projectId === id) || []
+    const chats = state?.conversations.filter((item) => item.projectId === id && isProjectChat(item)) || []
     const chat = chats.find((item) => item.id === saved?.conversationId) || chats[0]
     return { conversationId: chat?.id || '', workspacePath: chat?.workspacePath || state?.projects.find((item) => item.id === id)?.path || '' }
   }

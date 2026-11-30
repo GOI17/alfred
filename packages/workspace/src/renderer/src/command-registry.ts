@@ -1,5 +1,11 @@
-export type WorkspaceCommand = { id: string; label: string; run: () => void; disabled?: boolean }
-type Registration = { command: () => WorkspaceCommand; available: () => boolean }
+import { createContext } from 'react'
+import type { WorkspaceIcon } from './components/ui/icon'
+
+export const CommandScope = createContext<string | undefined>(undefined)
+export const OpenCommandPalette = createContext<((conversationId: string) => void) | null>(null)
+
+export type WorkspaceCommand = { id: string; label: string; run: () => void; disabled?: boolean; icon?: WorkspaceIcon }
+type Registration = { scope?: string; command: () => WorkspaceCommand; available: () => boolean }
 
 // Components own their commands and unregister on unmount. No document traversal,
 // synthetic event objects or retained references to removed UI controls.
@@ -9,8 +15,8 @@ export class CommandRegistry {
     this.entries.set(id, registration)
     return () => { if (this.entries.get(id) === registration) this.entries.delete(id) }
   }
-  commands(): WorkspaceCommand[] {
-    return Array.from(this.entries).filter(([, entry]) => entry.available()).map(([id, entry]) => {
+  commands(scope?: string): WorkspaceCommand[] {
+    return Array.from(this.entries).filter(([, entry]) => (!entry.scope || entry.scope === scope) && entry.available()).map(([id, entry]) => {
       const command = entry.command()
       return { ...command, run: () => {
         // Recheck permissions/disabled state when executing, not just when opening.

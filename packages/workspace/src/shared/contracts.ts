@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasoningEffortSchema, modelServiceTierSchema, type ModelOptions } from './reasoning-effort.js'
 import { usageRecordSchema } from './usage-metrics.js'
 import { attachmentsSchema } from './attachments.js'
 import { harnessProjectionSchema } from './subagents.js'
@@ -64,6 +65,8 @@ export const queuedMessageSchema = z.object({
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>
 export const conversationSchema = z.object({
   id: z.string().uuid(), projectId: z.string().uuid(), workspacePath: z.string(),
+  workspaceGroupId: z.string().uuid().optional(),
+  workspaceProjectIds: z.array(z.string().uuid()).optional(),
   title: z.string(), createdAt: z.string(), layout: layoutSchema,
   lastProvider: providerId.optional(),
   permissionMode: permissionModeSchema.optional(),
@@ -86,7 +89,7 @@ export const conversationSchema = z.object({
 })
 export type Conversation = z.infer<typeof conversationSchema>
 export const providerSchema = z.object({
-  id: apiProviderId, model: z.string().trim().min(1).max(150), encryptedKey: z.string(),
+  id: apiProviderId, model: z.string().trim().min(1).max(150), encryptedKey: z.string(), catalogRevision: z.string().uuid().optional(), reasoningEffort: reasoningEffortSchema.optional(), serviceTier: modelServiceTierSchema.optional(),
 })
 export const databaseSchema = z.object({
   version: z.literal(1), projects: z.array(projectSchema),
@@ -96,7 +99,7 @@ export const databaseSchema = z.object({
   pushSubscriptions: z.array(z.object({ id: z.string(), encrypted: z.string() })).max(100).optional(),
   chatgptAccounts: z.array(z.object({
     id: z.string().uuid(), clientId: z.string(), subject: z.string(), email: z.string(),
-    encryptedTokens: z.string().optional(), model: z.string(), welcomed: z.boolean().default(false),
+    encryptedTokens: z.string().optional(), catalogRevision: z.string().uuid().optional(), model: z.string(), welcomed: z.boolean().default(false), reasoningEffort: reasoningEffortSchema.optional(), serviceTier: modelServiceTierSchema.optional(),
   })).default([]),
   activeChatgptAccount: z.string().optional(),
 })
@@ -111,10 +114,10 @@ export interface PublicState {
   worktreeVersion: number
   projects: Project[]
   conversations: Conversation[]
-  providers: { id: ProviderId; model: string }[]
+  providers: ({ id: ProviderId; model: string; catalogRevision?: string } & ModelOptions)[]
   agents: Record<string, AgentState>
   chatgpt: {
-    accounts: { id: string; email: string; label: string; connected: boolean; model: string; welcomed: boolean }[]
+    accounts: { id: string; email: string; label: string; connected: boolean; model: string; welcomed: boolean; catalogRevision?: string }[]
     active?: string
     error?: string
   }

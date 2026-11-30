@@ -68,7 +68,7 @@ export function copilotRoutes(app: FastifyInstance, service: WorkspaceService) {
       const encryptedKey = service.vault.encrypt(data.access_token)
       await service.store.update((db) => {
         const model = db.providers.find((item) => item.id === 'copilot')?.model || 'gpt-4o'
-        db.providers = [...db.providers.filter((item) => item.id !== 'copilot'), { id: 'copilot', model, encryptedKey }]
+        db.providers = [...db.providers.filter((item) => item.id !== 'copilot'), { id: 'copilot', model, encryptedKey, catalogRevision: randomUUID() }]
       })
       service.changed()
       return { connected: true }

@@ -1,20 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { playSpeech } from './reply-speech'
-import { Play, SlidersHorizontal, Square } from 'lucide-react'
+import { Play, Square } from './components/ui/icon'
 import { Button } from './components/ui/button'
 import { Dialog } from './components/ui/dialog'
 import { Select } from './components/ui/input'
 import { useUI } from './ui-preferences'
 
 type Engine = 'browser' | 'local' | 'cloud'
-export function VoiceSettings({ mode, disabled, onChange, labeled }: { labeled?: boolean; mode: Engine; disabled: boolean; onChange: (engine: Engine) => void }) {
+export function VoiceSettings({ mode, disabled, onChange, open, onClose }: { mode: Engine; disabled: boolean; onChange: (engine: Engine) => void; open: boolean; onClose: () => void }) {
   const { t, speechLanguage, setSpeechLanguage } = useUI()
-  const [open, setOpen] = useState(false)
   const id = useId()
   const title = t('Voice settings', 'Ajustes de voz')
-  return <>
-    <Button variant="ghost" size={labeled ? "action-row" : "icon"} aria-label={title} title={title} aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}><SlidersHorizontal size={16} />{labeled && title}</Button>
-    <Dialog open={open} onClose={() => setOpen(false)} title={title} description={t('These settings apply to dictation and /voice.', 'Estos ajustes se aplican al dictado y a /voice.')}>
+  return <Dialog open={open} onClose={onClose} title={title} description={t('These settings apply to dictation and /voice.', 'Estos ajustes se aplican al dictado y a /voice.')}>
       <div className="voice-settings-fields">
         <div>
           <label htmlFor={`${id}-language`}>{t('Spoken language', 'Idioma de voz')}</label>
@@ -31,7 +28,6 @@ export function VoiceSettings({ mode, disabled, onChange, labeled }: { labeled?:
         {open && <ReplyVoiceSettings />}
       </div>
     </Dialog>
-  </>
 }
 
 function ReplyVoiceSettings() {
@@ -68,7 +64,7 @@ function ReplyVoiceSettings() {
     </Select>
     {selected.startsWith('openai:') && <p className="field-note">{t('AI-generated voice. Samples and spoken replies send text to OpenAI and incur usage charges.', 'Voz generada por IA. Las muestras y las respuestas habladas envían texto a OpenAI y consumen cuota.')}</p>}
     <div className="voice-preview-action"><Button type="button" variant="ghost" onClick={preview}>
-      {playing ? <Square size={16} fill="currentColor" aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+      {playing ? <Square size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
       {playing ? t('Stop sample', 'Detener muestra') : t('Play sample', 'Escuchar muestra')}
     </Button></div>
     {error && <p role="status">{error}</p>}

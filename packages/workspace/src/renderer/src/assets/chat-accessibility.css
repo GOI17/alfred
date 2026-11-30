@@ -44,8 +44,64 @@
 }
 .approval-card svg { flex-shrink: 0; }
 .approval-card [role='status']:empty { display: none; }
-.composer-suggestions { overflow-wrap: anywhere; }
+.composer-suggestions {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.composer-suggestions-heading {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.composer-suggestions-heading span,
+.composer-suggestion small { color: var(--muted); }
+.composer-suggestions-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px;
+}
+.composer-suggestions [role='listbox'] { display: grid; gap: 4px; }
 .composer-suggestions button { min-height: var(--control-touch); font: inherit; }
+.composer-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  line-height: 1.35;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.composer-suggestion[aria-selected='true'] { background: var(--accent); }
+.composer-suggestion > [data-workspace-icon] { flex-shrink: 0; }
+.composer-suggestion-label {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.composer-suggestion small { font-size: 12px; }
 .composer .attachment-chip > button {
   min-width: var(--control-compact);
   min-height: var(--control-compact);
@@ -85,18 +141,6 @@
   .chat-panel .message-history .messages > div > .approval-card { width: calc(100% - 16px); margin-inline: var(--ds-space-100, 8px); }
   .approval-card [data-alfred-button] { min-height: var(--control-touch); }
 }
-/* Give model/context and message actions their own rows on narrow chats. */
-@container (max-width: 570px) {
-  .chat-panel .composer .composer-footer { grid-template-columns: minmax(0, 1fr); }
-  .chat-panel .composer-footer .attachment-controls { flex-wrap: wrap; }
-  .chat-panel .composer-footer [data-control="model-picker-trigger"] { flex: 1 1 76px; }
-  .chat-panel .composer-footer .queue-send-actions {
-    grid-column: 1;
-    grid-row: 2;
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-}
 @media (max-width: 700px), (pointer: coarse) {
   .composer .attachment-chip > button { min-width: var(--control-touch); min-height: var(--control-touch); }
 }
@@ -120,11 +164,39 @@
   z-index: 2;
 }
 
-@media (max-width: 570px) {
-  .chat-panel .composer .composer-footer { display: flex; flex-wrap: wrap; gap: 4px; }
-  .chat-panel .composer-footer .attachment-controls { flex: 1 1 0; flex-wrap: nowrap; }
-  .chat-panel .composer-footer [data-control='model-picker-trigger'] { min-width: 0; }
-  .chat-panel .composer-footer .attachment-controls > span[data-control='context-control'] { display: none; }
-  .chat-panel .composer-footer .queue-send-actions { flex-wrap: nowrap; }
-  .mobile-actions-popup.composer-actions-popup:popover-open { top: auto; bottom: var(--controls-bottom, 64px); left: clamp(8px, var(--controls-left, 8px), max(8px, calc(100vw - 268px))); }
+/* Keep the two ordered groups intact, including in split panes. */
+.chat-panel .composer { container: composer / inline-size; }
+.chat-panel .composer .composer-footer:has(> .queue-send-actions) { display: flex; flex-wrap: nowrap; gap: 4px 8px; }
+.chat-panel .composer-footer:has(> .queue-send-actions) > .attachment-controls { display: flex; flex: 0 0 auto; flex-wrap: nowrap; gap: var(--ds-space-075, 6px); }
+.chat-panel .composer-footer .queue-send-actions { display: flex; flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; margin-inline-start: auto; }
+.chat-panel .composer-footer .queue-send-actions > button[data-control="model-picker-trigger"] { flex: 0 1 auto; width: auto; min-width: 32px; padding-inline: 8px; }
+.chat-panel .composer-footer .queue-send-actions > button[data-alfred-button="icon"] { flex: 0 0 var(--composer-control-size); }
+.chat-panel .composer-footer .composer-agent { display: inline-flex; cursor: default; }
+.composer-prompt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.composer-prompt-row > [data-composer-commands] { margin: 6px 8px 0 0; min-width: var(--composer-control-size); min-height: var(--composer-control-size); }
+@media (max-width: 700px), (pointer: coarse) {
+  .chat-panel { --composer-control-size: var(--control-touch); }
+  .composer-prompt-row > [data-composer-commands] { min-width: var(--control-touch); min-height: var(--control-touch); }
+}
+@container composer (max-width: 570px) {
+  .chat-panel .composer-footer .composer-agent { padding-inline: 4px; }
+  .chat-panel .composer-footer button[data-control="context-control"] .context-control-label,
+  .chat-panel .composer-footer .composer-agent > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+  .chat-panel .composer-footer .queue-send-actions > button[data-control="model-picker-trigger"] { max-width: min(140px, 25cqw); }
+}
+
+@container (max-width: 380px) {
+  .chat-panel:has(.message-navigation) > .composer-wrap > .composer {
+    width: calc(100cqi - 2 * var(--chat-gutter));
+  }
+}
+@container composer (max-width: 330px) {
+  .chat-panel .composer .composer-footer:has(> .queue-send-actions) { padding-inline: 6px; gap: var(--ds-space-075, 6px); }
+  .chat-panel .composer-footer .queue-send-actions { gap: var(--ds-space-075, 6px); }
+  .chat-panel .composer-footer .queue-send-actions > button[data-control="model-picker-trigger"] { padding-inline: 4px; }
+  .chat-panel .composer-footer [data-control="model-picker-trigger"] .alfred-button-content { gap: 2px; }
+  .chat-panel .composer-footer [data-control="model-picker-trigger"] .alfred-button-content > [data-workspace-icon]:last-child { display: none; }
+}
+@container composer (max-width: 275px) {
+  .chat-panel .composer .composer-footer:has(> .queue-send-actions) { flex-wrap: wrap; }
 }

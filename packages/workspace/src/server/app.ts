@@ -16,6 +16,7 @@ import { cloudflareRoutes, type TunnelConfig } from './cloudflare.js'
 import websocket from '@fastify/websocket'
 import staticFiles from '@fastify/static'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { workspaceClientRoot, workspacePackageRoot } from './package-paths.js'
 import { networkInterfaces } from 'node:os'
 import { z, ZodError } from 'zod'
@@ -31,6 +32,7 @@ import { authentication } from './auth.js'
 import { WorkspaceService } from './service.js'
 import { chatgptRoutes } from './chatgpt-routes.js'
 import { projectSelection } from './project-selection.js'
+import { reasoningHapticsRoutes } from './reasoning-haptics.js'
 import { configureAgentAccess } from './agent-access.js'
 import { activePullRequest, reviewDiff, reviewItems, submitReview } from './pull-request.js'
 import * as git from './git.js'
@@ -75,6 +77,7 @@ export async function createApp(options: {
   gitActionRoutes(app, service)
   revealFileRoutes(app, service)
   projectSelection(app, service, options.pickFolder)
+  reasoningHapticsRoutes(app)
   await configureAgentAccess(app, service, options.directory, harnesses)
   app.addHook('onReady', async () => { await service.adapter.legacyBindings?.recover() })
   app.setErrorHandler((error, _request, reply) => {
@@ -97,8 +100,23 @@ export async function createApp(options: {
   for (const kind of ['tree', 'content'] as const) {
     app.get(`/api/conversations/:id/viewer/${kind}`, async (request, reply) => {
       const { path } = z.object({ path: z.string().max(4096).default('.') }).parse(request.query)
-      const root = await service.workspace(service.conversation(id(request.params)))
+      const chat = service.conversation(id(request.params))
       reply.header('Cache-Control', 'no-store')
+      if (chat.workspaceGroupId) {
+        const members = service.workspaceMembers(chat)
+        if (kind === 'tree' && (path === '.' || path === '@projects' || path === '@projects/')) {
+          return { entries: members.map(project => ({ name: project.name, directory: true, path: `@projects/${project.id}` })), truncated: false }
+        }
+        if (path.startsWith('@projects/')) {
+          const [, projectId, ...parts] = path.split('/')
+          const project = members.find(item => item.id === projectId)
+          if (!project) throw new Error('Project is not part of the workspace.')
+          const root = await git.verifyWorkspace(project, project.path)
+          const scopedPath = parts.join('/') || '.'
+          return kind === 'tree' ? viewerDirectory(root, scopedPath) : viewerFile(root, scopedPath)
+        }
+      }
+      const root = await service.workspace(chat)
       return kind === 'tree' ? viewerDirectory(root, path) : viewerFile(root, path)
     })
   }
@@ -220,11 +238,20 @@ export async function createApp(options: {
     await service.removeTree(id(request.params), path)
     return { ok: true }
   })
+  const workspaceMembers = z.array(z.string().uuid())
   app.post('/api/conversations', async (request) => {
-    const body = z
-      .object({ projectId: z.string().uuid(), workspacePath: z.string().max(4000) })
-      .parse(request.body)
-    return service.addConversation(body.projectId, body.workspacePath)
+    const body = z.union([
+      z.object({ workspaceGroupId: z.string().uuid(), projectIds: workspaceMembers.min(1), workingDirectory: z.object({ projectId: z.string().uuid(), path: z.string().min(1).max(4000) }).strict().optional() }).strict(),
+      z.object({ projectId: z.string().uuid(), workspacePath: z.string().max(4000), workspaceGroupId: z.string().uuid().optional() }).strict(),
+    ]).parse(request.body)
+    return 'projectIds' in body
+      ? service.addWorkspaceConversation(body.workspaceGroupId, body.projectIds, body.workingDirectory)
+      : service.addConversation(body.projectId, body.workspacePath, body.workspaceGroupId)
+  })
+  app.put('/api/workspace-groups/:id/projects', async (request) => {
+    const { projectIds, legacyOnly } = z.object({ projectIds: workspaceMembers, legacyOnly: z.boolean().optional() }).parse(request.body)
+    await service.setWorkspaceProjects(id(request.params), projectIds, legacyOnly)
+    return { ok: true }
   })
   app.delete('/api/conversations/:id', async (request) => {
     await service.removeConversation(id(request.params))
@@ -323,7 +350,7 @@ export async function createApp(options: {
     await service.store.update((db) => {
       db.providers = [
         ...db.providers.filter((item) => item.id !== provider),
-        { id: provider, model: body.model, encryptedKey: service.vault.encrypt(body.apiKey) },
+        { id: provider, model: body.model, encryptedKey: service.vault.encrypt(body.apiKey), catalogRevision: randomUUID() },
       ]
     })
     service.changed()

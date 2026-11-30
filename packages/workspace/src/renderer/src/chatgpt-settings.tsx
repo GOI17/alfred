@@ -1,14 +1,15 @@
+import { ExternalLink } from './components/ui/icon'
 import { useEffect, useState } from 'react'
 import type { PublicState } from '../../shared/contracts'
 import { api, errorMessage } from './api'
+import { catalogKey, catalogScope, useModelCatalogs } from './model-catalog'
 import { Button } from './components/ui/button'
 import { Select } from './components/ui/input'
 import { Dialog } from './components/ui/dialog'
 
 export function ChatgptSettings({ state }: { state: PublicState }) {
   const [local, setLocal] = useState(false),
-    [error, setError] = useState(''),
-    [models, setModels] = useState<{ slug: string; display_name: string }[]>([])
+    [error, setError] = useState('')
   const accounts = state.chatgpt.accounts
   const active = accounts.find((account) => account.id === state.chatgpt.active)
   useEffect(() => {
@@ -16,21 +17,7 @@ export function ChatgptSettings({ state }: { state: PublicState }) {
       .then((result) => setLocal(result.local))
       .catch((error) => setError(errorMessage(error)))
   }, [])
-  useEffect(() => {
-    let current = true
-    setModels([])
-    if (active?.connected)
-      void api<{ slug: string; display_name: string }[]>('/chatgpt/models')
-        .then((result) => {
-          if (current) setModels(result)
-        })
-        .catch((error) => {
-          if (current) setError(errorMessage(error))
-        })
-    return () => {
-      current = false
-    }
-  }, [active?.id, active?.connected])
+  const catalog = useModelCatalogs(state, ['chatgpt'])
   async function authorize(accountId?: string) {
     const popup = window.open('about:blank', '_blank')
     if (!popup) {
@@ -93,23 +80,25 @@ export function ChatgptSettings({ state }: { state: PublicState }) {
           <Select aria-label="Model from your plan"
             value={active.model}
             onValueChange={(value) => {
-              void api('/chatgpt/select', {
-                accountId: active.id,
-                model: value,
-              }).catch((error) => setError(errorMessage(error)))
+              const key = catalogKey(state, 'chatgpt')
+              if (!key) return
+              void api(`/providers/chatgpt/model${catalogScope(key)}`, { model: value }, 'PUT')
+                .catch((error) => setError(errorMessage(error)))
             }}
           >
             <option value="" disabled>
-              {models.length ? 'Select a model' : 'Loading models…'}
+              {catalog.showLoading ? 'Loading models…' : !catalog.waiting && !catalog.error && !catalog.models.length ? 'No models available' : 'Select a model'}
             </option>
-            {models.map((model) => (
-              <option key={model.slug} value={model.slug}>
-                {model.display_name}
+            {active.model && !catalog.models.some(model => model.id === active.model) && <option value={active.model}>{active.model}</option>}
+            {catalog.models.map((model) => (
+              <option key={model.id} value={model.id}>
+                {model.name}
               </option>
             ))}
           </Select>
         </label>
       )}
+      {catalog.error && <div role="alert"><p className="error-text">{catalog.error}</p><Button variant="secondary" size="small" onClick={() => catalog.retry()}>Retry</Button></div>}
       <div className="account-actions">
         <Button variant="secondary" onClick={() => void authorize()} disabled={!local}>
           Continue with ChatGPT
@@ -145,7 +134,7 @@ export function ChatgptSettings({ state }: { state: PublicState }) {
         rel="noreferrer"
         className="text-link"
       >
-        Manage usage in ChatGPT ↗
+        Manage usage in ChatGPT <ExternalLink size={12} />
       </a>
       {(error || state.chatgpt.error) && (
         <p role="alert" className="error-text">
@@ -165,10 +154,10 @@ export function ChatgptSettings({ state }: { state: PublicState }) {
             target="_blank"
             rel="noreferrer"
           >
-            Manage usage ↗
+            Manage usage <ExternalLink size={12} />
           </a>
           <div className="dialog-actions">
-            <Button onClick={welcome}>Got it</Button>
+            <Button defaultAction onClick={welcome}>Got it</Button>
           </div>
         </Dialog>
       )}

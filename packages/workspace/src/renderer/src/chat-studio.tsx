@@ -3,13 +3,20 @@ import { ChatPanel } from './chat-panel'
 import { ChatDeck } from './chat-deck'
 import { StudioInspector } from './studio-inspector'
 
-export function ChatStudio({ floatingIds, setFloatingIds, onActiveChatChange, ...props }: ComponentProps<typeof ChatPanel> & { onOpenGit?: () => void; onActiveChatChange?: (id: string) => void; floatingIds?: string[]; setFloatingIds?: Dispatch<SetStateAction<string[]>> }) {
-  return <ChatDeck onActiveChatChange={onActiveChatChange} floatingIds={floatingIds} setFloatingIds={setFloatingIds} key={props.conversation.id} conversation={props.conversation} conversations={props.state.conversations} render={(conversation) => <StudioContent {...props} conversation={conversation} agent={props.state.agents[conversation.id]} />} />
+export function ChatStudio({ chatOptions, pinnedIds, workspaceName, onOpenGit, floatingIds, setFloatingIds, onActiveChatChange, ...props }: ComponentProps<typeof ChatPanel> & {
+  chatOptions: ComponentProps<typeof ChatDeck>['conversations']; pinnedIds: ReadonlySet<string>
+  workspaceName?: string; onOpenGit?: () => void; onActiveChatChange?: (id: string) => void; floatingIds?: string[]; setFloatingIds?: Dispatch<SetStateAction<string[]>>
+}) {
+  const primary = props.conversation
+  return <ChatDeck onActiveChatChange={onActiveChatChange} floatingIds={floatingIds} setFloatingIds={setFloatingIds} key={primary.id} conversation={primary} conversations={chatOptions} pinnedIds={pinnedIds}
+    render={(conversation) => <StudioContent {...props} conversation={conversation} agent={props.state.agents[conversation.id]}
+      workspaceName={conversation.workspaceGroupId === primary.workspaceGroupId ? workspaceName : undefined}
+      onOpenGit={!conversation.workspaceGroupId && conversation.projectId === primary.projectId && conversation.workspacePath === primary.workspacePath ? onOpenGit : undefined} />} />
 }
 
 const compactViewport = '(max-width: 1024px)'
 
-function StudioContent({ onOpenGit, ...props }: ComponentProps<typeof ChatPanel> & { onOpenGit?: () => void }) {
+function StudioContent({ workspaceName, onOpenGit, ...props }: ComponentProps<typeof ChatPanel> & { workspaceName?: string; onOpenGit?: () => void }) {
   const [desktopOpen, setDesktopOpen] = useState(true)
   const [compactOpen, setCompactOpen] = useState(false)
   const [compact, setCompact] = useState(() => window.matchMedia(compactViewport).matches)
@@ -27,11 +34,11 @@ function StudioContent({ onOpenGit, ...props }: ComponentProps<typeof ChatPanel>
   const setOpen = compact ? setCompactOpen : setDesktopOpen
   const chat = useRef<HTMLDivElement>(null)
   const { conversation, agent } = props
-  const project = props.state.projects.find(item => item.id === conversation.projectId)
+  const project = conversation.workspaceGroupId ? undefined : props.state.projects.find(item => item.id === conversation.projectId)
   return <div className="chat-studio" data-inspector-open={open}>
     <div className="studio-chat" ref={chat}>
       <ChatPanel {...props} />
     </div>
-    <StudioInspector onOpenGit={onOpenGit} conversation={conversation} agent={agent} project={project} open={open} onToggle={() => setOpen(value => !value)} onAttach={() => chat.current?.querySelector<HTMLInputElement>('input[type="file"]')?.click()} />
+    <StudioInspector workspaceName={workspaceName} onOpenGit={onOpenGit} conversation={conversation} agent={agent} project={project} open={open} onToggle={() => setOpen(value => !value)} onAttach={() => chat.current?.querySelector<HTMLInputElement>('input[type="file"]')?.click()} />
   </div>
 }
