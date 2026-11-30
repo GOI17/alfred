@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.9.0](https://github.com/GOI17/alfred/compare/v1.8.0...v1.9.0) (2026-11-30)
+
+
+### Features
+
+* **cli:** add Homebrew update command ([b786a3e](https://github.com/GOI17/alfred/commit/b786a3e5430bad90a305e64949ad5f2f727557dc))
+* **cli:** add installable Bash and Zsh completions ([0c9230b](https://github.com/GOI17/alfred/commit/0c9230b887df4c4f3fb071c65787e3ea912c81ab))
+* **workspace:** pair devices from clipboard and recommend webapp install ([e805d10](https://github.com/GOI17/alfred/commit/e805d10d968d8db9e82edb1446d33de113b988ce))
+* **workspace:** unify project spaces and refine the chat experience ([770031f](https://github.com/GOI17/alfred/commit/770031fe965d340fa84901050241ab5ed828e482))
+
+
+### Bug Fixes
+
+* **workspace:** keep chat navigation in sync with scroll position ([9cee45c](https://github.com/GOI17/alfred/commit/9cee45cc86a27e5792a7b0625dce0471866cdcce))
+* **workspace:** preserve active column after picker closes ([c67c5bb](https://github.com/GOI17/alfred/commit/c67c5bb6cb8c7adbb00fcba2113cb84f152b6ef9))
+* **workspace:** support static rendering of model catalogs ([9cd664a](https://github.com/GOI17/alfred/commit/9cd664a44784544c2b463098fe79873c9733e882))
+
 ## [1.8.0](https://github.com/GOI17/alfred/compare/v1.7.1...v1.8.0) (2026-11-20)
 
 
