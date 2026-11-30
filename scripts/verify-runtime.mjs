@@ -293,7 +293,7 @@ finally:
                 waitingForLogin = false;
                 await page.getByRole('button', { name: 'Enter my workspace' }).click({ timeout: 5000 });
                 await page.getByRole('heading', { name: 'A place for your ideas.', exact: true }).waitFor({ timeout: 5000 });
-                assert.equal((await page.request.get('/api/state', { timeout: 5000 })).status(), 200);
+                assert.equal((await page.request.get(origin + '/api/state', { timeout: 5000 })).status(), 200);
               } finally {
                 assert.deepEqual(errors, [], 'Packaged Workspace emitted browser errors');
               }
