@@ -31,7 +31,9 @@ for (const dev of [false, true])
       existsSync(join(packageRoot, 'dist/client/index.html')),
       'Run the Workspace build before test:package.',
     )
-    const root = await mkdtemp(join(tmpdir(), 'workspace-built-'))
+    // The daemon canonicalizes HOME before binding its Unix socket. On macOS,
+    // the runner's default TMPDIR can make that socket path exceed sockaddr_un.
+    const root = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'workspace-built-'))
     const pkg = join(root, 'isolated workspace package')
     const cwd = join(root, 'unrelated project with spaces')
     const home = join(root, 'home')
