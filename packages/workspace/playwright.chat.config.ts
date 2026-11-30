@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 
+const url = `http://127.0.0.1:${process.env.ALFRED_CHAT_LAB_PORT ?? '4312'}`
+
 export default defineConfig({
   globalSetup: './tests/chat-setup.ts',
   testDir: './tests',
@@ -18,7 +20,7 @@ export default defineConfig({
   outputDir: 'test-results/chat-lab',
   reporter: [['list'], ['html', { outputFolder: 'playwright-report/chat-lab', open: 'never' }]],
   use: {
-    baseURL: 'http://127.0.0.1:4312',
+    baseURL: url,
     storageState: fileURLToPath(new URL('./.cache/chat-auth.json', import.meta.url)),
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
@@ -31,7 +33,7 @@ export default defineConfig({
   ],
   webServer: {
     command: 'node --import tsx tests/chat-lab-server.ts',
-    url: 'http://127.0.0.1:4312',
+    url,
     reuseExistingServer: false,
     env: { ORCA_BACKGROUND_LAUNCH: '1' },
   },

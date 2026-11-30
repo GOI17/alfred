@@ -5,12 +5,15 @@ import type { PublicState } from '../src/shared/contracts'
 // are created by these tests; folder selection is intercepted explicitly.
 async function sidebar(page: Page) {
   const opener = page.getByRole('button', { name: /^(Open spaces|Abrir espacios)$/ })
-  if (await opener.isVisible() && !(await page.locator('.sidebar').getAttribute('data-open') === 'true')) await opener.click()
+  const side = page.locator('.sidebar')
+  await expect(side).toBeAttached()
+  if (await opener.isVisible() && (await side.getAttribute('data-open')) !== 'true') await opener.click()
 }
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('alfred.notifications.prompted', 'true')
+    localStorage.setItem('alfred.webapp.installReminderAfter', String(Date.now() + 86_400_000))
     localStorage.setItem('alfred.language', 'en')
     localStorage.setItem('alfred.theme', 'light')
     if (localStorage.getItem('alfred.project') === null) localStorage.setItem('alfred.project', 'ui-project-0')

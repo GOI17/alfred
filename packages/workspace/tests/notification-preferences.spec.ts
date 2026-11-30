@@ -110,7 +110,7 @@ test('browser denial is remembered and can be revisited in Settings', async ({ p
   await login(page)
   await page.getByRole('button', { name: 'Enable notifications', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('Allow notifications in your browser settings.')
-  await page.getByRole('button', { name: 'Not now', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Not now', exact: true }).click()
   await page.reload()
   await settings(page)
   await expect(page.getByRole('button', { name: 'Enable notifications', exact: true })).toBeEnabled()

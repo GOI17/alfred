@@ -64,5 +64,6 @@ async function close() {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {
   void close().then(() => process.exit(0))
 })
-await app.listen({ host: '127.0.0.1', port: 4312 })
-console.log('Chat lab: http://127.0.0.1:4312 — code: alfred-chat-lab-only')
+const port = Number(process.env.ALFRED_CHAT_LAB_PORT ?? 4312)
+await app.listen({ host: '127.0.0.1', port })
+console.log(`Chat lab: http://127.0.0.1:${port} — code: alfred-chat-lab-only`)

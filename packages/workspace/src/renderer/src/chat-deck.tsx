@@ -45,7 +45,7 @@ export function ChatColumnPicker({ options, onSelect, pinnedIds, mode, side }: {
     onClick={() => { setOpen(false); onSelect(option.id) }}>{option.title}</DropdownItem>
   return <DropdownMenu shouldRenderToParent={canvas} isOpen={open && options.length > 0} onOpenChange={({ isOpen }) => setOpen(isOpen)} placement={canvas ? 'top-end' : side === 'left' ? 'bottom-start' : 'bottom-end'}
     trigger={({ triggerRef, ...props }) => <AtlassianButton {...props} ref={triggerRef}
-      appearance={canvas ? 'primary' : 'subtle'} data-alfred-button="icon" data-floating-chat-add={canvas || undefined}
+      appearance={canvas ? 'primary' : 'subtle'} data-alfred-button="icon" data-chat-picker-trigger data-floating-chat-add={canvas || undefined}
       isDisabled={!options.length} aria-label={label} title={canvas && !options.length ? t('No more chats to add', 'No hay más chats para agregar') : label}>
       <span className="alfred-button-content"><Icon size={canvas ? 22 : 16} aria-hidden="true" /></span>
     </AtlassianButton>}>
@@ -307,7 +307,11 @@ export function ChatDeck({ conversation, conversations, pinnedIds, render, float
         const isWindow = floating.includes(chat.id)
         const expanded = maximized && maximizedId === chat.id
         const resizeLabel = expanded ? t('Restore default size', 'Restaurar tamaño predeterminado') : t('Maximize chat', 'Maximizar chat')
-        return <section key={chat.id} className="chat-column" tabIndex={-1} data-chat-column={chat.id} data-floating={isWindow} data-maximized={expanded} data-focused={active === chat.id} aria-label={chat.title} style={isWindow && !expanded ? { width: sizes[chat.id]?.x, height: sizes[chat.id]?.y, left: positionFor(chat.id).x * zoom + camera.x, top: positionFor(chat.id).y * zoom + camera.y, zIndex: active === chat.id ? 6 + floating.length : 5 + floating.indexOf(chat.id) } : undefined} onPointerDownCapture={() => setFocused(chat.id)} onFocusCapture={() => setFocused(chat.id)}>
+        return <section key={chat.id} className="chat-column" tabIndex={-1} data-chat-column={chat.id} data-floating={isWindow} data-maximized={expanded} data-focused={active === chat.id} aria-label={chat.title} style={isWindow && !expanded ? { width: sizes[chat.id]?.x, height: sizes[chat.id]?.y, left: positionFor(chat.id).x * zoom + camera.x, top: positionFor(chat.id).y * zoom + camera.y, zIndex: active === chat.id ? 6 + floating.length : 5 + floating.indexOf(chat.id) } : undefined} onPointerDownCapture={() => setFocused(chat.id)} onFocusCapture={(event) => {
+          // A closing picker restores focus to its original trigger. Do not
+          // mistake that for switching back to the source column.
+          if (!(event.target instanceof Element && event.target.closest('[data-chat-picker-trigger]'))) setFocused(chat.id)
+        }}>
           {!isFloating && chat.id !== conversation.id && (!headerTarget || active === chat.id) && inHeader(<div className="chat-column-heading">
             <Button variant="ghost" size="icon" title={t('Close column', 'Cerrar columna')} aria-label={`${t('Close column', 'Cerrar columna')}: ${chat.title}`} onClick={() => closeChat(chat.id)}><X size={15} aria-hidden="true" /></Button>
           </div>)}
