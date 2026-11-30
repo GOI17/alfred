@@ -1,4 +1,5 @@
-import { timingSafeEqual, randomBytes, createHash } from 'node:crypto'
+import { timingSafeEqual, randomBytes, createHash, randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
@@ -12,19 +13,47 @@ function matches(left: string, right: string) {
 const lifetime = 60 * 60 * 24 * 30
 const sessionKey = (value: string) => createHash('sha256').update(value).digest('hex')
 
-export async function authentication(app: FastifyInstance, token: string, publicOrigin?: string) {
-  if (!token.trim()) throw new Error('A non-empty server access code is required.')
+const storedSessions = z.array(z.tuple([z.string().regex(/^[a-f0-9]{64}$/), z.number().int()])).max(1000)
+
+function loadSessions(path?: string) {
+  if (path) {
+    try {
+      return new Map(storedSessions.parse(JSON.parse(readFileSync(path, 'utf8')))
+        .filter(([, expires]) => expires > Date.now()))
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+    }
+  }
+  return new Map<string, number>()
+}
+
+export async function authentication(app: FastifyInstance, token?: string, publicOrigin?: string, sessionFile?: string) {
+  if (token !== undefined && !token.trim()) throw new Error('A non-empty server access code is required.')
   await app.register(cookie)
   await app.register(rateLimit, { global: false })
-  // Store only hashes of independent, revocable bearer tokens. Restarting the
-  // server deliberately requires devices to authenticate again.
-  const sessions = new Map<string, number>()
+  let sessions = loadSessions(sessionFile)
   const pairingCodes = new Map<string, number>()
-  const prune = () => {
-    const now = Date.now()
-    for (const [key, expires] of sessions) if (expires <= now) sessions.delete(key)
+  let desktopCode: { hash: string; expiresAt: number; origin: string } | undefined
+  const issueConnectionCode = (origin: string) => {
+    const code = `alfred-${randomBytes(32).toString('base64url')}`
+    desktopCode = { hash: sessionKey(code), expiresAt: Date.now() + 120_000, origin }
+    return code
   }
-  app.addHook('onClose', async () => { sessions.clear(); pairingCodes.clear() })
+  // Persist before publishing, so a failed write never acknowledges login or logout.
+  function save(next: Map<string, number>) {
+    if (sessionFile) {
+      const temp = `${sessionFile}.${randomUUID()}.tmp`
+      try {
+        writeFileSync(temp, JSON.stringify([...next]), { mode: 0o600, flag: 'wx' })
+        renameSync(temp, sessionFile)
+      } catch {
+        try { rmSync(temp, { force: true }) } catch { /* best effort */ }
+        throw new Error('Could not save Workspace sessions.')
+      }
+    }
+    sessions = next
+  }
+  app.addHook('onClose', async () => { sessions.clear(); pairingCodes.clear(); desktopCode = undefined })
   app.addHook('onRequest', async (request, reply) => {
     reply
       .header('X-Content-Type-Options', 'nosniff')
@@ -70,16 +99,22 @@ export async function authentication(app: FastifyInstance, token: string, public
       const pairingKey = sessionKey(code)
       const pairingExpiry = pairingCodes.get(pairingKey)
       const paired = pairingExpiry !== undefined && pairingExpiry > Date.now()
-      if (!matches(code, token) && !paired) return reply.code(401).send({ error: 'Incorrect or expired code.' })
-      prune()
+      const remote = publicOrigin && request.headers.host === new URL(publicOrigin).host
+      const origin = remote ? publicOrigin : `${request.protocol}://${request.headers.host}`
+      const desktop = desktopCode && desktopCode.expiresAt > Date.now() && desktopCode.origin === origin && matches(pairingKey, desktopCode.hash)
+      if (!(token && matches(code, token)) && !paired && !desktop)
+        return reply.code(401).send({ error: 'Incorrect or expired code.' })
+      const next = new Map([...sessions].filter(([, expires]) => expires > Date.now()))
       const previous = request.cookies.alfred_session
-      if (previous) sessions.delete(sessionKey(previous))
-      // Bound memory without silently revoking other active devices.
-      if (sessions.size >= 1000)
+      if (previous) next.delete(sessionKey(previous))
+      // Bound storage without silently revoking other active devices.
+      if (next.size >= 1000)
         return reply.code(429).send({ error: 'Too many active sessions. Sign out on another device.' })
-      if (paired) pairingCodes.delete(pairingKey)
       const session = randomBytes(32).toString('hex')
-      sessions.set(sessionKey(session), Date.now() + lifetime * 1000)
+      next.set(sessionKey(session), Date.now() + lifetime * 1000)
+      save(next)
+      if (paired) pairingCodes.delete(pairingKey)
+      if (desktop) desktopCode = undefined
       reply.setCookie('alfred_session', session, {
         httpOnly: true,
         sameSite: 'strict',
@@ -91,8 +126,11 @@ export async function authentication(app: FastifyInstance, token: string, public
     },
   )
   app.delete('/api/auth', async (request, reply) => {
-    sessions.delete(sessionKey(request.cookies.alfred_session || ''))
+    const next = new Map(sessions)
+    next.delete(sessionKey(request.cookies.alfred_session || ''))
+    save(next)
     reply.clearCookie('alfred_session', { path: '/' })
     return { ok: true }
   })
+  return { issueConnectionCode }
 }

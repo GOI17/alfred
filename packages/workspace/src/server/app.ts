@@ -41,7 +41,8 @@ import type { LanguageModel } from 'ai'
 
 export async function createApp(options: {
   directory: string
-  token: string
+  token?: string
+  persistSessions?: boolean
   tunnel?: TunnelConfig
   dev?: boolean
   tls?: { key: Buffer; cert: Buffer }
@@ -61,7 +62,8 @@ export async function createApp(options: {
     ...(options.tls ? { https: options.tls } : {}),
   })
   await app.register(websocket, { options: { maxPayload: 250_000 } })
-  await authentication(app, options.token, options.tunnel?.origin)
+  const auth = await authentication(app, options.token, options.tunnel?.origin,
+    options.persistSessions ? join(options.directory, 'browser-sessions.json') : undefined)
   transcriptionRoutes(app, () => {
     const provider = service.store.get().providers.find(item => item.id === 'openai')
     return provider ? service.vault.decrypt(provider.encryptedKey) : process.env.OPENAI_API_KEY
@@ -446,5 +448,5 @@ export async function createApp(options: {
       )
     }
   }
-  return { app, service }
+  return { app, service, ...auth }
 }

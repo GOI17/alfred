@@ -28,16 +28,16 @@ Esta integración usa `cloudflared tunnel --config ... run ...`; **no utiliza to
 export ALFRED_PUBLIC_ORIGIN=https://alfredworkspace.alfredlabs.org
 export ALFRED_CLOUDFLARE_TUNNEL=UUID-DEL-TUNEL
 export ALFRED_CLOUDFLARE_CONFIG=/ruta/privada/config.yml
-pnpm dev
+alfred workspace
 ```
 
-También puedes usar el nombre del túnel en `ALFRED_CLOUDFLARE_TUNNEL`. En una instalación compilada inicia con `pnpm start`, después de compilar.
+También puedes usar el nombre del túnel en `ALFRED_CLOUDFLARE_TUNNEL`. Si trabajas desde el código fuente, compila Workspace antes de usar la CLI.
 
 Las tres variables son obligatorias conjuntamente. El origen debe ser HTTPS, sin ruta ni barra final. El puerto del servicio en el YAML debe coincidir con el de Alfred. Mantén la escucha en `127.0.0.1`; no necesitas `--share`. El HTTPS público termina en Cloudflare y el tramo local del ejemplo usa HTTP por loopback. Si Alfred usa TLS local, ajusta el servicio y la confianza del certificado en cloudflared; no desactives la verificación de certificados.
 
 ## Protección
 
-Antes de publicar, configura una aplicación de Cloudflare Access para el hostname y limita quién puede entrar. Alfred mantiene además su autenticación por código. No incluyas el código permanente del servidor en la URL ni en un QR. El QR que genera Alfred utiliza un código temporal de un solo uso que caduca a los 5 minutos.
+Antes de publicar, configura una aplicación de Cloudflare Access para el hostname y limita quién puede entrar. Alfred mantiene además su autenticación por código. Los códigos que emite la CLI nunca se incluyen en una URL. El QR que genera Alfred utiliza un código temporal de un solo uso que caduca a los 5 minutos.
 
 El servidor reconoce únicamente el origen público configurado para esta conexión y usa cookies Secure al iniciar sesión por ese hostname. No confía indiscriminadamente en cabeceras forwarded.
 
@@ -48,11 +48,13 @@ Publicar Alfred permite acceder a las capacidades habilitadas de tu workspace a 
 1. Abre **Conectar teléfono**.
 2. Revisa y acepta la autorización de publicación.
 3. Pulsa **Conectar teléfono** y espera el estado **Disponible**.
-4. Si ya instalaste Alfred, ábrelo desde la pantalla de inicio del teléfono, pulsa **Escanear QR** en la pantalla de bienvenida y apunta al QR de la computadora. Pulsa **Entrar a mi workspace** para conectar dentro de la app instalada. También puedes pegar el enlace del QR o introducir el código del servidor.
+4. Si ya instalaste Alfred, ábrelo desde la pantalla de inicio del teléfono, pulsa **Escanear QR** en la pantalla de bienvenida y apunta al QR de la computadora. Pulsa **Entrar a mi workspace** para conectar dentro de la app instalada. También puedes pegar el enlace del QR o pegar un código nuevo generado con `alfred workspace token copy --public`.
    Si aún no instalaste la app, abre el enlace desde el teléfono, supera Cloudflare Access si está configurado y añádelo a la pantalla de inicio. Instálalo desde la misma dirección HTTPS del túnel.
 5. Pulsa **Desconectar** para cerrar el proceso de túnel iniciado por Alfred.
 
 Cerrar el diálogo no cierra el túnel. Cerrar normalmente el servidor sí solicita su terminación. No se detienen conectores externos, servicios u otros procesos de cloudflared: si los hay, el hostname podría seguir accesible.
+
+Reiniciar el túnel o Workspace no revoca una sesión vigente de Alfred si vuelves a la misma dirección HTTPS con el mismo perfil del navegador. Cloudflare Access tiene su propia sesión y puede solicitar autenticación por separado. Si cambia el hostname, vincula de nuevo el dispositivo.
 
 En iPhone/iPad, escanear el QR con la Cámara del sistema abre el navegador. La app instalada conserva su propia sesión; iniciar sesión en Safari no conecta automáticamente la PWA existente. Si ya abriste el QR en Safari, pulsa **Copiar código de conexión**, abre Alfred desde su icono y pega el código allí antes de que caduque. No lo uses primero en Safari: los códigos del QR funcionan una sola vez. Apple describe esta separación de sesiones en [What’s new in web apps](https://developer.apple.com/videos/play/wwdc2023/10120/).
 

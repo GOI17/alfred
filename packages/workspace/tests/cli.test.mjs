@@ -18,7 +18,11 @@ import { pathToFileURL } from 'node:url'
 
 async function fixture(t, base = tmpdir()) {
   const root = await mkdtemp(join(base, 'workspace-cli-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  const stop = []
+  t.after(async () => {
+    for (const close of stop) close()
+    await rm(root, { recursive: true, force: true })
+  })
   const pkg = join(root, 'only workspace')
   const cwd = join(root, 'user project with spaces')
   const home = join(root, 'home')
@@ -27,7 +31,7 @@ async function fixture(t, base = tmpdir()) {
   await copyFile(new URL('../package.json', import.meta.url), join(pkg, 'package.json'))
   const cli = join(pkg, 'scripts/cli.mjs')
   const env = { PATH: process.env.PATH, HOME: home, TMPDIR: root }
-  return { root, pkg, cwd, home, cli, env }
+  return { root, pkg, cwd, home, cli, env, stop }
 }
 
 test('standalone help/version and imports need neither peer packages nor runtime dependencies', async (t) => {
@@ -86,19 +90,21 @@ test('CLI forwards explicit workspace options and preserves the invoking project
   await mkdir(join(f.pkg, 'dist/server/server'), { recursive: true })
   await writeFile(
     join(f.pkg, 'dist/server/server/index.js'),
-    `import {writeFile} from 'node:fs/promises'; export async function startWorkspace(options) { await writeFile(options.env.RESULT,JSON.stringify({options,cwd:process.cwd()})); }`,
+    `import {writeFile} from 'node:fs/promises'; export function validateWorkspaceOptions() {} export async function startWorkspace(options) { await writeFile(options.env.RESULT,JSON.stringify({options,cwd:process.cwd()})); return { address: 'http://127.0.0.1:4310', stop() {} }; }`,
   )
+  const data = join(f.root, 'chosen state')
+  f.stop.push(() => { spawnSync(process.execPath, [f.cli, 'stop', '--data-dir', data], { env: f.env, timeout: 5000 }) })
   const result = spawnSync(
     process.execPath,
     [
       f.cli,
-      'serve',
+      'start',
       '--host',
       '127.0.0.1',
       '--port',
       '0',
       '--data-dir',
-      join(f.root, 'chosen state'),
+      data,
       '--share',
     ],
     { cwd: f.cwd, env: { ...f.env, RESULT: output, ALFRED_PORT: '1234' }, encoding: 'utf8' },
@@ -108,7 +114,7 @@ test('CLI forwards explicit workspace options and preserves the invoking project
   assert.equal(called.cwd, await realpath(f.cwd))
   assert.equal(called.options.env.ALFRED_WORKSPACE_PORT, '0')
   assert.equal(called.options.env.ALFRED_WORKSPACE_HOST, '127.0.0.1')
-  assert.equal(called.options.env.ALFRED_WORKSPACE_DATA_DIR, join(f.root, 'chosen state'))
+  assert.equal(called.options.env.ALFRED_WORKSPACE_DATA_DIR, await realpath(data))
   assert.equal(called.options.env.ALFRED_PORT, '1234')
   assert.deepEqual(called.options.args, ['--share'])
 })
@@ -137,6 +143,7 @@ test('start and restart recover a crashed daemon without deleting unrelated stat
   await writeFile(join(data, 'keep.txt'), 'user state')
   await writeFile(join(f.pkg, 'dist/server/server/index.js'), `
     import {writeFileSync} from 'node:fs';
+    export function validateWorkspaceOptions() {}
     export async function startWorkspace({env}) {
       writeFileSync(env.ALFRED_WORKSPACE_DATA_DIR + '/pid', String(process.pid));
       return {address: 'test-address', stop: async () => {}};
@@ -145,7 +152,7 @@ test('start and restart recover a crashed daemon without deleting unrelated stat
   const invoke = (command) => spawnSync(process.execPath, [f.cli, command], {
     cwd: f.cwd, env: f.env, encoding: 'utf8', timeout: 10000,
   })
-  t.after(() => invoke('stop'))
+  f.stop.push(() => invoke('stop'))
   let result = invoke('start')
   assert.equal(result.status, 0, result.stderr)
   for (const command of ['start', 'restart']) {

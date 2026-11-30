@@ -7,27 +7,33 @@ Un espacio propio para proyectos, conversaciones y herramientas. Aplicación web
 Workspace es un paquete independiente de Alfred. No requiere Memory ni Agent Harness y no los inicia ni conecta automáticamente. Una instalación del producto que incluya Workspace ofrece ambas entradas:
 
 ```sh
-alfred workspace serve
-alfred-workspace serve
+alfred workspace
+alfred-workspace
 ```
 
 `alfred workspace --help` y `alfred-workspace --version` funcionan sin arrancar el servidor. Para otro puerto o un directorio de datos explícito:
 
 ```sh
-alfred workspace serve --port 4320 --data-dir "$HOME/mi-workspace"
+alfred workspace --port 4320 --data-dir "$HOME/mi-workspace"
 ```
+
+Alfred inicia Workspace si hace falta, copia un código nuevo y abre la interfaz. `alfred workspace token copy` copia otro código sin abrir una ventana. Cada código caduca a los dos minutos, se usa una sola vez y reemplaza al anterior si aún no se usó. No aparece en los logs ni en la URL. Si el navegador no permite leer el portapapeles al enfocar Workspace, usa **Pegar código** o pega en el campo manualmente. Con una sesión activa no se lee el portapapeles.
+
+El banner **Instala Alfred Workspace** aparece después de entrar si el navegador permite instalarla. **Ahora no** lo oculta durante 30 días; la opción sigue en la paleta de comandos. Para abrir la webapp ya instalada en Chrome u otro navegador, [configura su lanzador](docs/DAEMON.md#abrir-la-webapp-instalada). Sin él, Alfred abre la URL con el navegador predeterminado.
+
+Las sesiones duran 30 días y sobreviven a los reinicios. Con Cloudflare, usa el mismo hostname y perfil del navegador; si cambia el hostname, tendrás que volver a vincular ese dispositivo.
 
 Los datos permanecen fuera del paquete instalado, por defecto en `~/.alfred-workspace`; actualizar Alfred no requiere volver a crear este estado. Puedes ejecutar el comando desde cualquier proyecto, incluso si la ruta contiene espacios. El servidor conserva el proyecto de trabajo del invocador y resuelve sus recursos web desde el paquete.
 
 Requiere Node.js 22.12 o posterior y Git 2.25 o posterior. La terminal usa el shell del sistema; no requiere tmux. El navegador es opcional: instala Chromium/WebKit de Playwright cuando quieras usar sus paneles. Su ausencia no impide iniciar Workspace ni usar el resto de las herramientas. Para desarrollo desde la raíz del monorepo, con las dependencias previamente instaladas:
 
 ```sh
-pnpm --filter @alfred-labs/workspace dev
+ALFRED_WORKSPACE_ACCESS_TOKEN=alfred-dev-local pnpm --filter @alfred-labs/workspace dev
 # Navegadores opcionales (descarga explícita):
 pnpm --filter @alfred-labs/workspace browser:install
 ```
 
-Abre `http://localhost:4310` e introduce el código que aparece en la consola. **Agregar proyecto** abre directamente el selector nativo de carpetas del sistema operativo. Elige una carpeta y Alfred obtiene el nombre automáticamente; cancelar no agrega nada. Solo se aceptan carpetas, incluidas las vacías. Si seleccionas una subcarpeta de un repositorio Git, se agrega la raíz del repositorio con su nombre. Después crea una conversación. Las fuentes se sirven localmente; la interfaz no depende de Google Fonts.
+Si usas el servidor de desarrollo directo, abre `http://localhost:4310` y usa el código que configuraste arriba. **Agregar proyecto** abre directamente el selector nativo de carpetas del sistema operativo. Elige una carpeta y Alfred obtiene el nombre automáticamente; cancelar no agrega nada. Solo se aceptan carpetas, incluidas las vacías. Si seleccionas una subcarpeta de un repositorio Git, se agrega la raíz del repositorio con su nombre. Después crea una conversación. Las fuentes se sirven localmente; la interfaz no depende de Google Fonts.
 
 El selector se abre en el escritorio de la computadora que ejecuta Alfred y requiere acceder por `localhost`. macOS usa su diálogo de carpetas y Windows el diálogo del Shell; Linux necesita Zenity o KDialog y una sesión gráfica. El alta mediante selector nativo no está disponible desde un teléfono, otra computadora, una sesión SSH o un servidor sin escritorio. Los proyectos ya agregados siguen disponibles en los clientes remotos. No se suben ni se copian archivos desde el navegador.
 
@@ -35,18 +41,16 @@ Para ejecutar la compilación de producción:
 
 ```sh
 pnpm --filter @alfred-labs/workspace build
-pnpm --filter @alfred-labs/workspace start
+node packages/workspace/scripts/cli.mjs
 ```
 
 ## Usar desde el teléfono
 
 ```sh
-alfred workspace serve --share
-# O durante el desarrollo:
-pnpm --filter @alfred-labs/workspace dev --share
+alfred workspace --share
 ```
 
-El servidor muestra sus direcciones de red. Conecta ambos dispositivos a la misma red, abre la dirección en el teléfono y usa el mismo código. El botón de teléfono en Alfred también muestra las direcciones disponibles. Las conversaciones, paneles y procesos pertenecen al servidor; cerrar una pestaña no termina una sesión.
+El servidor indica sus direcciones de red en `workspace.log`. Abre una de ellas en el teléfono y genera un código para esa dirección con `alfred workspace token copy --origin http://IP-DEL-EQUIPO:4310`. Transfiérelo por un medio privado: el portapapeles no se comparte por red. Para acceso remoto usa el QR de [Cloudflare Tunnel](docs/CLOUDFLARE.md). Las conversaciones, paneles y procesos pertenecen al servidor; cerrar una pestaña no termina una sesión.
 
 El modo normal escucha únicamente en loopback. `--share` habilita la red local. HTTP no cifra el tráfico: para una red no confiable o acceso fuera de casa, utiliza HTTPS o una VPN privada. Este servidor es un espacio personal con acceso al shell del usuario, no un servicio multiusuario público.
 
@@ -55,7 +59,7 @@ El modo normal escucha únicamente en loopback. `--share` habilita la red local.
 | `ALFRED_WORKSPACE_HOST`                        | Interfaz de escucha; por defecto `127.0.0.1`.                                     |
 | `ALFRED_WORKSPACE_PORT`                        | Puerto; por defecto `4310`.                                                       |
 | `ALFRED_WORKSPACE_DATA_DIR`                    | Datos; por defecto `.alfred-workspace` dentro de la carpeta personal.             |
-| `ALFRED_WORKSPACE_ACCESS_TOKEN`                | Código de conexión opcional. Sin esta variable se genera y guarda uno aleatorio.  |
+| `ALFRED_WORKSPACE_ACCESS_TOKEN`                | Código explícito de compatibilidad para `serve` y desarrollo directo. El daemon lo ignora.  |
 | `ALFRED_WORKSPACE_TLS_CERT` / `ALFRED_WORKSPACE_TLS_KEY` | Archivos de certificado y clave para servir Alfred por HTTPS. Se necesitan ambos. |
 
 Se conservan `ALFRED_HOST`, `ALFRED_PORT`, `ALFRED_DATA_DIR`, `ALFRED_ACCESS_TOKEN`, `ALFRED_TLS_CERT` y `ALFRED_TLS_KEY` como alias de compatibilidad. Las variables `ALFRED_WORKSPACE_*` tienen prioridad.

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync, openSync, closeSync } from 'node:fs'
-import { access, mkdir, realpath, chmod, lstat, unlink, rmdir } from 'node:fs/promises'
+import { access, mkdir, realpath, chmod, lstat, unlink, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { resolve, join } from 'node:path'
+import { resolve, join, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { Buffer } from 'node:buffer'
 import { createServer, createConnection } from 'node:net'
 import { spawn } from 'node:child_process'
 
@@ -13,20 +14,24 @@ const manifest = new URL('../package.json', import.meta.url)
 const entrypoint = new URL('../dist/server/server/index.js', import.meta.url)
 const help = `Alfred Workspace — projects, conversations and local tools
 
-Usage: alfred-workspace [start|stop|restart|serve] [options]
-       alfred workspace [start|stop|restart|serve] [options]
+Usage: alfred-workspace [start|stop|restart|serve|token copy] [options]
+       alfred workspace [start|stop|restart|serve|token copy] [options]
 
 Commands:
-  start (default)    Start a daemon independent of this terminal
+  (no command)       Start if needed, copy a fresh code and open Workspace
+  start              Start a daemon without opening a window
   stop               Gracefully stop the daemon for this data directory
   restart            Stop the daemon, then start with the supplied options
   serve              Run in the foreground (Ctrl+C to stop)
+  token copy         Copy a fresh code from the running daemon
 
 Options:
   --host <address>   Listen interface (default: 127.0.0.1)
   --port <number>    Listen port (default: 4310)
   --data-dir <path>  Workspace state outside the installed package
   --share           Listen on the local network
+  --public          Use the configured HTTPS origin for opening or copying
+  --origin <url>    Use an alternate local or LAN origin for opening or copying
   --dev             Use the source Vite development frontend
   -h, --help        Show this help without starting services
   -v, --version     Show the Workspace package version
@@ -34,8 +39,66 @@ Options:
 Workspace runs independently. Memory and Agent Harness are optional external
 capabilities; opening Workspace does not start or connect to either one.
 The daemon does not automatically start after a reboot. Restart uses the current
-options/environment. Server output and connection code are in workspace.log.
+options/environment. Server output is in workspace.log. Connection codes are never logged.
 `
+
+function desktopCommand(command, args, env, { input, wait = true } = {}) {
+  return new Promise((resolveCommand, reject) => {
+    const child = spawn(command, args, {
+      env, shell: false, windowsHide: true, detached: !wait,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'ignore', 'ignore'],
+    })
+    child.once('error', reject)
+    if (wait) {
+      const timer = setTimeout(() => { child.kill(); reject(new Error('Desktop command timed out.')) }, 5000)
+      child.once('close', (code) => {
+        clearTimeout(timer)
+        if (code === 0) resolveCommand()
+        else reject(new Error('Desktop command failed.'))
+      })
+      child.once('error', () => clearTimeout(timer))
+    } else child.once('spawn', () => { child.unref(); resolveCommand() })
+    child.stdin?.on('error', reject)
+    child.stdin?.end(input)
+  })
+}
+
+async function copyCode({ code, origin }, env) {
+  const commands = process.platform === 'darwin' ? [['pbcopy']] : process.platform === 'win32'
+    ? [['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value ([Console]::In.ReadToEnd())']]
+    : [...(env.WAYLAND_DISPLAY ? [['wl-copy']] : []), ...(env.DISPLAY ? [['xclip', '-selection', 'clipboard'], ['xsel', '--clipboard', '--input']] : [])]
+  for (const [command, ...args] of commands) {
+    try {
+      await desktopCommand(command, args, env, { input: `alfred-workspace:${origin}|${code}` })
+      process.stdout.write('Connection code copied. It expires in 2 minutes.\n')
+      return
+    } catch { /* try the next clipboard provider */ }
+  }
+  throw new Error('Could not copy the connection code. Run token copy from a graphical session with clipboard support.')
+}
+
+async function openWorkspace(origin, env) {
+  const app = env.ALFRED_WORKSPACE_WEBAPP
+  if (app && isAbsolute(app) && env.ALFRED_WORKSPACE_WEBAPP_ORIGIN === origin) {
+    try {
+      await (process.platform === 'darwin'
+        ? desktopCommand('open', ['-a', resolve(app)], env)
+        : desktopCommand(resolve(app), [], env, { wait: false }))
+      return
+    } catch { process.stderr.write('Could not launch the configured web app; opening the browser.\n') }
+  }
+  const [command, ...args] = process.platform === 'darwin' ? ['open'] : process.platform === 'win32'
+    ? ['rundll32.exe', 'url.dll,FileProtocolHandler'] : ['xdg-open']
+  try { await desktopCommand(command, [...args, origin], env) }
+  catch { process.stderr.write(`Open Workspace manually: ${origin}\n`) }
+}
+
+function validOrigin(value) {
+  try {
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) && url.origin === value
+  } catch { return false }
+}
 
 function request(endpoint, command) {
   return new Promise((resolveRequest, reject) => {
@@ -61,9 +124,15 @@ async function daemonEndpoint(env, create) {
     throw error
   }
   const endpoint = process.platform === 'win32'
-    ? `\\\\.\\pipe\\alfred-workspace-${createHash('sha256').update(canonical).digest('hex')}`
+    ? String.raw`\\.\pipe\alfred-workspace-${createHash('sha256').update(canonical).digest('hex')}`
     : join(canonical, 'daemon.sock')
-  return { directory: canonical, endpoint }
+  if (process.platform !== 'win32') {
+    const info = await stat(canonical)
+    if (info.uid !== process.getuid() || (info.mode & 0o022))
+      throw new Error('Workspace data directory must be owned by you and not writable by other users.')
+  }
+  return { directory: canonical, endpoint,
+    controlFile: process.platform === 'win32' ? join(canonical, 'daemon-control.key') : undefined }
 }
 
 async function status(endpoint, command = 'status') {
@@ -111,23 +180,54 @@ async function listenControl(control, endpoint) {
     }
     await new Promise((resolveListen, reject) => {
       control.once('error', reject)
-      control.listen(endpoint, resolveListen)
+      // Restrict socket permissions before accepting clients.
+      const mask = process.umask(0o077)
+      try { control.listen(endpoint, resolveListen) } finally { process.umask(mask) }
     })
   } finally {
     if (unix) await rmdir(lock)
   }
 }
 
-async function runDaemon(options, args) {
-  const { endpoint } = await daemonEndpoint(options, true)
+async function runDaemon(options, args, foreground = false) {
+  const { startWorkspace, validateWorkspaceOptions } = await import(entrypoint.href)
+  await validateWorkspaceOptions({ env: options, args })
+  const { endpoint, controlFile } = await daemonEndpoint(options, true)
+  // Windows named pipes do not offer POSIX socket permissions. Token issuance
+  // additionally requires proof of access to the private data directory.
+  const controlKey = controlFile ? randomBytes(32).toString('hex') : undefined
   let workspace
   let stopping = false
   const control = createServer((socket) => {
     socket.setTimeout(30000, () => socket.destroy())
-    socket.once('data', async (chunk) => {
-      const command = chunk.toString().trim()
+    let request = ''
+    socket.on('error', () => socket.destroy())
+    function handle(chunk) {
+      request += chunk.toString()
+      if (request.length > 256) { socket.destroy(); return }
+      if (!request.includes('\n')) return
+      socket.off('data', handle)
+      void respond(request.split('\n', 1)[0].trim())
+    }
+    socket.on('data', handle)
+    async function respond(line) {
+      const [command, target, key] = line.split(' ')
+      if (command !== 'status' && controlKey && (!/^[a-f0-9]{64}$/.test(key) ||
+          !timingSafeEqual(Buffer.from(key), Buffer.from(controlKey)))) {
+        socket.end(JSON.stringify({ error: 'Workspace control authentication failed.' }))
+        return
+      }
       if (command === 'status') {
         socket.end(JSON.stringify({ running: true, address: workspace?.address }))
+      } else if (command === 'token' && !stopping && workspace) {
+        const origin = target === 'public' ? workspace.publicOrigin
+          : target === 'local' ? workspace.localOrigin
+          : target === workspace.localOrigin || workspace.alternateOrigins?.includes(target) ? target : undefined
+        if (!validOrigin(origin)) {
+          socket.end(JSON.stringify({ error: 'Workspace has no configured URL for this target.' }))
+          return
+        }
+        socket.end(JSON.stringify({ code: workspace.issueConnectionCode(origin), origin }))
       } else if (command === 'stop' && !stopping && workspace) {
         stopping = true
         try {
@@ -139,18 +239,28 @@ async function runDaemon(options, args) {
           stopping = false
         }
       } else socket.end(JSON.stringify({ error: 'Daemon is starting or stopping.' }))
-    })
+    }
   })
   await listenControl(control, endpoint)
   try {
-    if (process.platform !== 'win32') await chmod(endpoint, 0o600)
-    const { startWorkspace } = await import(entrypoint.href)
-    workspace = await startWorkspace({ env: options, args })
+    if (controlFile) {
+      const temp = `${controlFile}.${randomBytes(8).toString('hex')}.tmp`
+      try {
+        await writeFile(temp, controlKey, { mode: 0o600, flag: 'wx' })
+        await rename(temp, controlFile)
+      } catch (error) {
+        await rm(temp, { force: true }).catch(() => {})
+        throw error
+      }
+    } else await chmod(endpoint, 0o600)
+    workspace = await startWorkspace({ env: options, args, allowAccessToken: foreground })
     // The server's own signal handler closes its resources; also close control.
     process.once('SIGTERM', () => control.close())
     process.once('SIGINT', () => control.close())
-    process.send?.({ ready: true, address: workspace.address })
-    process.disconnect?.()
+    if (!foreground) {
+      process.send?.({ ready: true, address: workspace.address })
+      process.disconnect?.()
+    }
   } catch (error) {
     control.close()
     throw error
@@ -186,7 +296,7 @@ async function launch(options, args, directory) {
       if (!message.ready) return
       cleanup()
       child.unref()
-      process.stdout.write(`Workspace daemon started: ${message.address}\nLog and connection code: ${log}\n`)
+      process.stdout.write(`Workspace daemon started: ${message.address}\nLog: ${log}\n`)
       resolveReady()
     }
     child.once('error', failed)
@@ -202,52 +312,78 @@ export async function run(args = [], env = process.env) {
     options: {
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
       host: { type: 'string' }, port: { type: 'string' }, 'data-dir': { type: 'string' },
-      share: { type: 'boolean' }, dev: { type: 'boolean' },
+      share: { type: 'boolean' }, dev: { type: 'boolean' }, public: { type: 'boolean' }, origin: { type: 'string' },
     },
   })
-  const command = positionals[0] || 'start'
+  const command = positionals[0] || 'open'
   if (values.help || command === 'help') { process.stdout.write(help); return 0 }
   if (values.version || command === 'version') {
     const { version } = JSON.parse(readFileSync(manifest, 'utf8'))
     process.stdout.write(`alfred-workspace ${version}\n`)
     return 0
   }
-  if (!['serve', 'start', 'stop', 'restart'].includes(command) || positionals.length > 1)
+  if (command === 'token' ? positionals.length !== 2 || positionals[1] !== 'copy'
+    : !['open', 'serve', 'start', 'stop', 'restart'].includes(command) || positionals.length > 1)
     throw new Error('Unknown Workspace command. Use alfred-workspace --help.')
+  if (values.origin !== undefined && (!validOrigin(values.origin) || values.origin.length > 160 || values.public))
+    throw new Error('Use --origin with a local or LAN origin (no path), or --public, not both.')
   const options = { ...env }
   if (values.host !== undefined) options.ALFRED_WORKSPACE_HOST = values.host
   if (values.port !== undefined) options.ALFRED_WORKSPACE_PORT = values.port
   if (values['data-dir'] !== undefined) options.ALFRED_WORKSPACE_DATA_DIR = values['data-dir']
   const serverArgs = [...(values.share ? ['--share'] : []), ...(values.dev ? ['--dev'] : [])]
-  if (command !== 'stop') {
+  if (command !== 'stop' && command !== 'token') {
     try { await access(entrypoint) } catch {
       throw new Error('Workspace is not built. Build @alfred-labs/workspace or install an Alfred runtime that includes Workspace.')
     }
   }
-  if (command === 'serve') {
-    const { startWorkspace } = await import(entrypoint.href)
-    await startWorkspace({ env: options, args: serverArgs })
+  if (command === 'serve' || (command === 'start' && process.send)) {
+    await runDaemon(options, serverArgs, command === 'serve')
     return 0
   }
-  // Only children spawned with an IPC channel enter the daemon worker.
-  if (command === 'start' && process.send) {
-    await runDaemon(options, serverArgs)
-    return 0
+  const { endpoint } = await daemonEndpoint(options, false)
+  const result = await status(endpoint)
+  const control = async (action, target) => {
+    const { endpoint, controlFile } = await daemonEndpoint(options, false)
+    let key = ''
+    if (controlFile) {
+      try { key = await readFile(controlFile, 'utf8') }
+      catch (error) {
+        // A previous version did not use a control key. Allow it to stop for upgrade.
+        if (action !== 'stop' || error.code !== 'ENOENT') throw error
+      }
+      if (key && !/^[a-f0-9]{64}$/.test(key)) throw new Error('Invalid Workspace control key.')
+    }
+    return status(endpoint, action === 'stop' && !key ? 'stop' : `${action} ${target} ${key}`.trim())
   }
-  const { directory, endpoint } = await daemonEndpoint(options, command !== 'stop')
   if (command === 'stop' || command === 'restart') {
-    const result = await status(endpoint, 'stop')
-    if (result?.error) throw new Error(result.error)
-    process.stdout.write(result ? 'Workspace daemon stopped.\n' : 'Workspace daemon is not running.\n')
+    const stopped = result && await control('stop', '-')
+    if (stopped?.error) throw new Error(stopped.error)
+    process.stdout.write(stopped ? 'Workspace daemon stopped.\n' : 'Workspace daemon is not running.\n')
     if (command === 'stop') return 0
-  } else {
-    const result = await status(endpoint)
-    if (result) { process.stdout.write(`Workspace daemon is already running${result.address ? `: ${result.address}` : ''}.\n`); return 0 }
+  } else if (command === 'token' && !result) {
+    throw new Error('Workspace is not running. Start it with alfred workspace.')
+  } else if (command === 'start' && result) {
+    process.stdout.write(`Workspace daemon is already running${result.address ? `: ${result.address}` : ''}.\n`)
+    return 0
   }
-  // Pass parsed options, never the stop/restart positional, to the worker.
-  const childArgs = ['start', ...serverArgs]
-  options.ALFRED_WORKSPACE_DATA_DIR = directory
-  await launch(options, childArgs, directory)
+  if (!result || command === 'restart') {
+    // Pass parsed options, never the stop/restart positional, to the worker.
+    const { validateWorkspaceOptions } = await import(entrypoint.href)
+    await validateWorkspaceOptions({ env: options, args: serverArgs })
+    const { directory } = await daemonEndpoint(options, true)
+    const childArgs = ['start', ...serverArgs]
+    options.ALFRED_WORKSPACE_DATA_DIR = directory
+    await launch(options, childArgs, directory)
+  }
+  if (command === 'open' || command === 'token') {
+    const pairing = await control('token', values.origin ?? (values.public ? 'public' : 'local'))
+    if (pairing?.error) throw new Error(`${pairing.error} If this daemon predates token copy, restart Workspace.`)
+    if (!validOrigin(pairing?.origin) || !/^alfred-[A-Za-z0-9_-]{43}$/.test(pairing?.code))
+      throw new Error('Workspace did not issue a connection code.')
+    await copyCode(pairing, options)
+    if (command === 'open') await openWorkspace(pairing.origin, options)
+  }
   return 0
 }
 

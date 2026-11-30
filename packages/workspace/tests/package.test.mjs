@@ -1,13 +1,29 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, mkdir, cp, copyFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, cp, copyFile, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url))
+const require = createRequire(import.meta.url)
+
+// Link only this package's declared dependencies, whether installed locally or hoisted.
+async function linkWorkspaceDependencies(pkg, dev = false) {
+  const { dependencies } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
+  const names = [...Object.keys(dependencies), ...(dev ? ['vite', '@vitejs/plugin-react'] : [])]
+  await Promise.all(names.map(async (name) => {
+    const installed = require.resolve.paths(name)?.map((base) => join(base, name))
+      .find((path) => existsSync(join(path, 'package.json')))
+    assert.ok(installed, `Install the Workspace dependency ${name} before test:package.`)
+    const target = join(pkg, 'node_modules', name)
+    await mkdir(dirname(target), { recursive: true })
+    await symlink(installed, target, 'junction')
+  }))
+}
 
 for (const dev of [false, true])
   test(`${dev ? 'development' : 'built'} Workspace serves assets and local state with peer products absent and external cwd`, async (t) => {
@@ -28,12 +44,7 @@ for (const dev of [false, true])
       await cp(join(packageRoot, 'src/shared'), join(pkg, 'src/shared'), { recursive: true })
       await copyFile(join(packageRoot, 'vite.config.ts'), join(pkg, 'vite.config.ts'))
     }
-    if (dev) {
-      // Model pnpm's individual dependency links, not a link to all node_modules.
-      await mkdir(join(pkg, 'node_modules'))
-      for (const name of await readdir(join(packageRoot, 'node_modules')))
-        await symlink(join(packageRoot, 'node_modules', name), join(pkg, 'node_modules', name))
-    } else await symlink(join(packageRoot, 'node_modules'), join(pkg, 'node_modules'), 'dir')
+    await linkWorkspaceDependencies(pkg, dev)
     const child = spawn(
       process.execPath,
       [join(pkg, 'scripts/cli.mjs'), 'serve', '--port', '0', ...(dev ? ['--dev'] : [])],
@@ -126,7 +137,7 @@ test('startup rejects package-owned state and invalid options before writing sta
   await cp(join(packageRoot, 'dist'), join(pkg, 'dist'), { recursive: true })
   await copyFile(join(packageRoot, 'package.json'), join(pkg, 'package.json'))
   await copyFile(join(packageRoot, 'scripts/cli.mjs'), join(pkg, 'scripts/cli.mjs'))
-  await symlink(join(packageRoot, 'node_modules'), join(pkg, 'node_modules'), 'dir')
+  await linkWorkspaceDependencies(pkg)
   const alias = join(root, 'package alias')
   await symlink(pkg, alias, 'dir')
   const env = { PATH: process.env.PATH, HOME: home, TMPDIR: root }
@@ -161,15 +172,14 @@ test('public createApp accepts an independent runtime without legacy settings or
   await mkdir(home)
   await cp(join(packageRoot, 'dist'), join(pkg, 'dist'), { recursive: true })
   await copyFile(join(packageRoot, 'package.json'), join(pkg, 'package.json'))
-  await symlink(join(packageRoot, 'node_modules'), join(pkg, 'node_modules'), 'dir')
+  await linkWorkspaceDependencies(pkg)
   const script = join(pkg, 'integration.mjs')
   await writeFile(
     script,
     `
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { createApp } from '@alfred-labs/workspace/app'
 globalThis.fetch = async () => { throw new Error('No external requests are allowed in this fixture.') }
 let closed = false

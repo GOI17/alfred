@@ -107,12 +107,14 @@ from the prepared versioned runtime package.
 After building the Workspace package or installing a release that includes it:
 
 ```sh
-alfred workspace serve --port 4310 --data-dir /absolute/path/to/workspace-state
+alfred workspace --port 4310 --data-dir /absolute/path/to/workspace-state
 # Equivalent standalone command:
-alfred-workspace serve --port 4310 --data-dir /absolute/path/to/workspace-state
+alfred-workspace --port 4310 --data-dir /absolute/path/to/workspace-state
 ```
 
-Open <http://127.0.0.1:4310/>. State lives outside the installed package.
+The CLI copies a one-time pairing code and opens Workspace. To copy a fresh
+code without opening a window, run `alfred workspace token copy` with the same
+data directory. State lives outside the installed package.
 Starting Workspace does not start Memory or configure an Agent Harness runtime.
 Browser tools require separately installed Playwright browser engines when used;
 ordinary Workspace operation does not require them. See

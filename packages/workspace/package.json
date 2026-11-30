@@ -13,8 +13,8 @@
     "build": "vite build --configLoader runner && tsc -p tsconfig.server.json",
     "start": "node scripts/cli.mjs serve",
     "tc": "tsc --noEmit",
-    "test": "cross-env ORCA_BACKGROUND_LAUNCH=1 vitest run && node --test tests/cli.test.mjs",
-    "test:e2e": "pnpm build && cross-env ORCA_BACKGROUND_LAUNCH=1 playwright test",
+    "test": "cross-env ORCA_BACKGROUND_LAUNCH=1 vitest run && node --test tests/cli.test.mjs tests/daemon.test.mjs",
+    "test:e2e": "pnpm build && cross-env ORCA_BACKGROUND_LAUNCH=1 playwright test && playwright test --config playwright.desktop-pairing.config.ts",
     "browser:install": "playwright install chromium webkit",
     "format": "prettier --write .",
     "check:format": "prettier --check .",
@@ -22,7 +22,7 @@
     "test:ui": "playwright test --config playwright.ui.config.ts",
     "test:chat": "playwright test --config playwright.chat.config.ts",
     "lab:chat": "cross-env ORCA_BACKGROUND_LAUNCH=1 tsx tests/chat-lab-server.ts",
-    "test:cli": "node --test tests/cli.test.mjs",
+    "test:cli": "node --test tests/cli.test.mjs tests/daemon.test.mjs",
     "test:package": "node --test tests/package.test.mjs"
   },
   "dependencies": {
@@ -121,6 +121,8 @@
     "UPSTREAM.md",
     "upstream-snapshot.json",
     "docs/HARNESSES.md",
+    "docs/DAEMON.md",
+    "docs/CLOUDFLARE.md",
     "MIGRATION-VALIDATION.md",
     "validation-baseline.json"
   ]

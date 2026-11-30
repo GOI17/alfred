@@ -14,6 +14,7 @@ import { api, errorMessage } from './api'
 import { liveRefresh } from './live-refresh'
 import { useWorkspace } from './use-workspace'
 import { useModelCatalogPrefetch } from './model-catalog'
+import { useWebappInstall } from './webapp-install'
 import { panelId } from './panel-id'
 import { onOpenWorkspaceFile, openWorkspaceFile } from './open-file'
 import { Sidebar } from './sidebar'
@@ -38,6 +39,7 @@ const FileViewer = lazy(() => import('./file-viewer'))
 export function App() {
   const { t } = useUI()
   const { state, authenticated, connected, refresh } = useWorkspace()
+  const pwa = useWebappInstall(authenticated === true)
   const [chatHeaderTarget, setChatHeaderTarget] = useState<HTMLDivElement | null>(null)
   const titleLock = useRef(false)
   const [regeneratingTitle, setRegeneratingTitle] = useState(false)
@@ -393,6 +395,7 @@ export function App() {
     const commands: WorkspaceCommand[] = [
       { id: 'new-chat', label: t('Conversation: New conversation', 'Conversación: Nueva conversación'), disabled: !canAddConversation, run: () => newConversation() },
       { id: 'add-space', label: t('Add space', 'Agregar espacio'), disabled: selecting, run: () => setDialog('add-space') },
+      ...(pwa.available ? [{ id: 'install-webapp', label: pwa.title, run: () => { void pwa.install() } }] : []),
       { id: 'settings', label: t('Workspace: Settings', 'Espacio: Configuración'), run: () => setDialog('settings') },
       { id: 'sidebar', label: t('View: Toggle sidebar', 'Vista: Mostrar u ocultar barra lateral'), run: () => mobile ? setMobileOpen(value => !value) : toggleSidebar() },
       ...(['all', 'files', 'conversations', 'messages', 'worktrees'] as const).map(kind => ({ id: `search-${kind}`, label: `${t('Search', 'Buscar')}: ${{ all: t('All (⌘P / Ctrl+P)', 'Todo (⌘P / Ctrl+P)'), files: t('Files', 'Archivos'), conversations: t('Conversations', 'Conversaciones'), messages: t('Messages', 'Mensajes'), worktrees: 'Worktrees' }[kind]}`, run: () => { setSearchFilter(kind); setFileSearchConversation('workspace') } })),
@@ -497,6 +500,8 @@ export function App() {
           {mobile && toolRail}
         </div>
       </header>
+      {pwa.banner}
+      {pwa.help}
       {(error || worktreeError) && <div className="app-error" role="alert"><span>{error || worktreeError}</span><Button variant="ghost" size="small" onClick={() => { setError(''); setWorktreeError('') }}>{t('Close', 'Cerrar')}</Button></div>}
       {selecting && <div className="connection-banner" role="status">{t('Select a folder in the system dialog…', 'Selecciona una carpeta en el diálogo del sistema…')}</div>}
       {!connected && <div className="connection-banner" role="status">{t('Disconnected from the server. Agent status cannot be verified.', 'Desconectado del servidor. No se puede verificar el estado del agente.')}</div>}

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { readConnectionCode } from '../src/renderer/src/connection-code'
+import { readClipboardCode, readConnectionCode } from '../src/renderer/src/connection-code'
 
 const origin = 'https://alfred.example'
 it('extracts a QR credential locally and keeps manual server codes working', () => {
@@ -28,4 +28,15 @@ it('bounds pasted codes and links before authentication', () => {
   expect(readConnectionCode('  ', origin)).toEqual({ error: 'invalid' })
   expect(readConnectionCode('x'.repeat(201), origin)).toEqual({ error: 'invalid' })
   expect(readConnectionCode('javascript:alert(1)', origin)).toEqual({ error: 'invalid' })
+})
+
+it('only submits a recognized desktop envelope for the current origin', () => {
+  const code = `alfred-${'x'.repeat(43)}`
+  const envelope = `alfred-workspace:${origin}|${code}`
+  expect(readClipboardCode(envelope, origin)).toEqual({ code })
+  expect(readConnectionCode(envelope, origin)).toEqual({ code })
+  expect(readClipboardCode(envelope, 'https://other.example')).toEqual({ error: 'different-server' })
+  for (const text of [code, `${origin}/#connectionCode=${code}`, `${envelope}|extra`, 'alfred-workspace:']) {
+    expect(readClipboardCode(text, origin)).toEqual({ error: 'invalid' })
+  }
 })

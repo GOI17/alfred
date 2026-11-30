@@ -1,5 +1,5 @@
 import { useTunnelStatus, type TunnelStatus } from './use-tunnel-status'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from 'react'
 const QRCodeSVG = lazy(() => import('qrcode.react').then(module => ({ default: module.QRCodeSVG })))
 import { ArrowUpRight, ScanQrCode, Copy } from './components/ui/icon'
 import { api, errorMessage } from './api'
@@ -7,7 +7,7 @@ import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { Dialog } from './components/ui/dialog'
 import { useUI } from './ui-preferences'
-import { readConnectionCode } from './connection-code'
+import { readClipboardCode, readConnectionCode } from './connection-code'
 const ConnectionQrScanner = lazy(() => import('./connection-qr-scanner').then(module => ({ default: module.ConnectionQrScanner })))
 
 export function Login({ connected }: { connected: () => Promise<void> }) {
@@ -41,6 +41,55 @@ export function Login({ connected }: { connected: () => Promise<void> }) {
     setError('')
     return result.code
   }
+  const inFlight = useRef(false)
+  const lastAttempt = useRef('')
+  async function connect(value: string) {
+    await api('/auth', { code: value })
+    await connected()
+  }
+  async function fromClipboard(automatic: boolean) {
+    if (inFlight.current || (automatic && (code || scanning || fromLink ||
+      !document.hasFocus() || document.visibilityState !== 'visible' ||
+      new URLSearchParams(window.location.hash.slice(1)).has('connectionCode')))) return
+    inFlight.current = true
+    if (!automatic) { setBusy(true); setError('') }
+    try {
+      if (automatic) {
+        // @ts-expect-error Chromium supports this permission, but lib.dom omits it.
+        const permission = await navigator.permissions?.query({ name: 'clipboard-read' })
+        if (permission?.state !== 'granted' || !document.hasFocus()) return
+      }
+      const result = readClipboardCode(await navigator.clipboard.readText(), window.location.origin)
+      if (!result.code) {
+        if (!automatic) setError(result.error === 'different-server'
+          ? t('This code belongs to another Workspace address.', 'Este código pertenece a otra dirección de Workspace.')
+          : t('No Alfred code found. Run alfred workspace token copy, or paste a code manually.', 'No se encontró un código de Alfred. Ejecuta alfred workspace token copy o pega un código manualmente.'))
+        return
+      }
+      if (automatic && lastAttempt.current === result.code) return
+      lastAttempt.current = result.code
+      setBusy(true)
+      setError('')
+      try { await connect(result.code) }
+      catch (error) { setError(errorMessage(error)) }
+    } catch {
+      if (!automatic) setError(t('Clipboard access is unavailable. Paste the code into the field below.', 'No se pudo acceder al portapapeles. Pega el código en el campo de abajo.'))
+    } finally {
+      inFlight.current = false
+      setBusy(false)
+    }
+  }
+  const readOnFocus = useEffectEvent(() => { void fromClipboard(true) })
+  useEffect(() => {
+    function onFocus() { readOnFocus() }
+    onFocus()
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [])
   return (
     <div className="login-screen">
       <div className="login-card">
@@ -48,7 +97,9 @@ export function Login({ connected }: { connected: () => Promise<void> }) {
         <p className="eyebrow">{t('YOUR WORKSPACE, WITH YOU', 'TU WORKSPACE, CONTIGO')}</p>
         <h1>{t('Welcome back.', 'Te damos la bienvenida.')}</h1>
         <p>{t('Scan the QR from Connect phone on your computer, or enter the server code.', 'Escanea el QR de Conectar teléfono en tu computadora, o introduce el código del servidor.')}</p>
-        <div className="login-scan"><Button variant="secondary" disabled={busy} onClick={() => { setError(''); setScanning(true) }}>
+        <div className="login-scan"><Button variant="secondary" disabled={busy} onClick={() => void fromClipboard(false)}>
+          <Copy size={18} />{t('Paste code', 'Pegar código')}
+        </Button><Button variant="secondary" disabled={busy} onClick={() => { setError(''); setScanning(true) }}>
           <ScanQrCode size={18} />{t('Scan QR', 'Escanear QR')}
         </Button></div>
         {!standalone && !fromLink && <p className="field-note">{t('To connect the installed app, open Alfred from your Home Screen and scan the QR there.', 'Para conectar la app instalada, abre Alfred desde la pantalla de inicio y escanea el QR allí.')}</p>}
@@ -64,15 +115,17 @@ export function Login({ connected }: { connected: () => Promise<void> }) {
         <form
           onSubmit={async (event) => {
             event.preventDefault()
+            if (inFlight.current) return
             const parsed = parse(code)
             if (!parsed) return
+            inFlight.current = true
             setBusy(true)
             try {
-              await api('/auth', { code: parsed })
-              await connected()
+              await connect(parsed)
             } catch (error) {
               setError(errorMessage(error))
             } finally {
+              inFlight.current = false
               setBusy(false)
             }
           }}

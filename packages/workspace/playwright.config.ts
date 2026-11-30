@@ -16,6 +16,7 @@ export default defineConfig({
     'worktree-dialog',
     'git-live',
     'device-connection',
+    'desktop-pairing',
     'harnesses',
   ].map((name) => `**/${name}.spec.ts`),
   workers: 1,

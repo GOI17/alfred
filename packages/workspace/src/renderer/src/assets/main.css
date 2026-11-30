@@ -1331,6 +1331,17 @@ form > label + label {
   background: var(--accent);
   color: var(--primary);
 }
+.install-banner,
+.install-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.install-banner {
+  justify-content: space-between;
+  font-size: var(--text-sm);
+}
 .login-screen,
 .loading-screen {
   min-height: 100dvh;
@@ -1366,6 +1377,8 @@ form > label + label {
 }
 .login-scan {
   margin-top: var(--ds-space-100, 8px);
+  display: grid;
+  gap: var(--ds-space-100, 8px);
 }
 .login-scan > button {
   width: 100%;
