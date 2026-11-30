@@ -61,6 +61,10 @@ jobs:
       - name: Build Workspace
         env: *fixture-env
         run: pnpm --filter @alfred-labs/workspace build
+      - name: Stage Chromium for Browser integration tests
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/workspace-browsers" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/workspace-browsers" pnpm --filter @alfred-labs/workspace exec playwright install chromium
       - name: Run unit and CLI tests
         env: *fixture-env
         run: pnpm --filter @alfred-labs/workspace test
