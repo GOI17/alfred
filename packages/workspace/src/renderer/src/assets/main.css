@@ -1419,9 +1419,6 @@ form > label + label {
     padding-left: 10px;
     padding-right: 10px;
   }
-  .panel-tools button span {
-    display: none;
-  }
   .conversation-title {
     max-width: 45%;
   }
