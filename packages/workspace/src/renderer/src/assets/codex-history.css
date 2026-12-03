@@ -1,6 +1,34 @@
 .codex-history-setting { margin: 0 0 16px; }
-.codex-history-sidebar { margin: 12px 0; padding: 12px 0; border-top: 1px solid var(--ds-border); }
-.codex-history-sidebar summary { cursor: pointer; font-weight: 600; }
-.codex-archive-toggle { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
+.codex-history-sidebar { margin: var(--ds-space-150, 12px) 0; }
+.sidebar .codex-history-heading { padding: 0; gap: var(--ds-space-050, 4px); }
+.codex-history-heading h2 { flex: 1; min-width: 0; margin: 0; font: inherit; }
+.codex-history-disclosure {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-050, 4px);
+  width: 100%;
+  min-height: 32px;
+  padding: var(--ds-space-050, 4px) 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.codex-history-disclosure > [data-workspace-icon] { flex-shrink: 0; }
+.codex-history-disclosure[aria-expanded='false'] > [data-workspace-icon] { transform: rotate(-90deg); }
+.codex-history-disclosure:hover, .codex-history-sidebar .sidebar-text-button:enabled:hover { background: var(--alfred-hover); color: var(--sidebar-foreground); }
+.codex-history-disclosure:focus-visible, .codex-history-sidebar .sidebar-text-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.codex-history-filter { display: block; margin-top: var(--ds-space-025, 2px); font-size: inherit; letter-spacing: normal; }
+.codex-history-sidebar .sidebar-text-button { width: 100%; border-radius: var(--radius-sm); text-align: start; }
+.codex-history-sidebar .sidebar-empty { overflow-wrap: anywhere; }
+.codex-history-sidebar .sidebar-empty.error-text { color: var(--danger); }
+.codex-history-sidebar .conversation-list[hidden] { display: none; }
+@media (pointer: coarse) {
+  .codex-history-disclosure { min-height: 44px; }
+}
 .codex-history-status:not(:empty) { margin: 0 auto; width: min(var(--chat-column-width), calc(100cqi - 2 * var(--chat-gutter))); }
 .codex-history-badge { flex: 0 0 auto; color: var(--ds-text-subtle); font-size: var(--text-xs); }

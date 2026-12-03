@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import AtlassianButton from '@atlaskit/button/new'
+import DropdownMenu, { DropdownItem, DropdownItemCheckbox, DropdownItemCheckboxGroup, DropdownItemGroup } from '@atlaskit/dropdown-menu'
 import type { CodexMessage, CodexThread, CodexThreadPage, CodexTranscriptPage } from '../../shared/codex-history'
 import type { Project, Worktree } from '../../shared/contracts'
 import { useCodexHistoryPreferences } from './codex-history-preferences'
 import { api, errorMessage } from './api'
 import { Button } from './components/ui/button'
+import { ChevronDown, Ellipsis, RefreshCw } from './components/ui/icon'
 import { ProviderLogo } from './components/provider-logo'
 import { MessageList, type DisplayMessage } from './chat-messages'
 import { MessageNavigation } from './message-navigation'
@@ -39,7 +42,7 @@ function usePages<T>(path: string, load: (path: string, signal: AbortSignal) => 
     items: result?.items ?? [], busy, error: busy ? undefined : result?.error,
     hasMore: result?.nextCursor != null,
     more: () => { if (!busy && result?.nextCursor != null) setRequest({ cursor: result.nextCursor }) },
-    retry: () => setRequest({ ...request }), refresh: () => { setResult(undefined); setRequest({ cursor: null }) },
+    retry: () => setRequest({ ...request }),
   }
 }
 
@@ -103,10 +106,9 @@ export function CodexHistoryPanel({ scope, thread }: { scope: CodexScope; thread
 
 function Sessions({ scope, archived, selected, open }: { scope: CodexScope; archived: boolean; selected?: string; open: (thread: CodexThread) => void }) {
   const { t, language } = useUI()
-  const { items, busy, error, hasMore, more, retry, refresh } = usePages(`/codex-history/threads?${query(scope)}&archived=${archived}`, listPage)
+  const { items, busy, error, hasMore, more, retry } = usePages(`/codex-history/threads?${query(scope)}&archived=${archived}`, listPage)
   const dates = new Intl.DateTimeFormat(language, { dateStyle: 'medium' })
   return <>
-    <Button variant="ghost" size="small" command={false} disabled={busy} onClick={refresh}>{t('Refresh sessions', 'Actualizar sesiones')}</Button>
     {[...new Map(items.map(thread => [thread.id, thread])).values()].map(thread => {
       const title = thread.title || t('Untitled session', 'Sesión sin título')
       const active = selected === thread.id
@@ -117,19 +119,46 @@ function Sessions({ scope, archived, selected, open }: { scope: CodexScope; arch
         </button>
       </div>
     })}
-    {busy && <p role="status">{t('Loading Codex sessions…', 'Cargando sesiones de Codex…')}</p>}
-    {error && <><p role="alert" className="error-text">{error}</p><Button variant="secondary" size="small" command={false} onClick={retry}>{t('Retry', 'Reintentar')}</Button></>}
-    {!busy && !error && !items.length && !hasMore && <p>{archived ? t('No archived Codex sessions here.', 'No hay sesiones archivadas de Codex aquí.') : t('No Codex sessions in this workspace.', 'No hay sesiones de Codex en este espacio.')}</p>}
-    {hasMore && <Button variant="secondary" size="small" command={false} disabled={busy} onClick={more}>{t('Load more sessions', 'Cargar más sesiones')}</Button>}
+    {busy && <p className="sidebar-empty" role="status">{t('Loading Codex sessions…', 'Cargando sesiones de Codex…')}</p>}
+    {error && <><p role="alert" className="sidebar-empty error-text">{error}</p><button type="button" className="sidebar-text-button" onClick={retry}>{t('Retry', 'Reintentar')}</button></>}
+    {!busy && !error && !items.length && !hasMore && <p className="sidebar-empty">{archived ? t('No archived Codex sessions here.', 'No hay sesiones archivadas de Codex aquí.') : t('No Codex sessions in this workspace.', 'No hay sesiones de Codex en este espacio.')}</p>}
+    {hasMore && <button type="button" className="sidebar-text-button" disabled={busy} onClick={more}>{t('Load more sessions', 'Cargar más sesiones')}</button>}
   </>
 }
 
 export function CodexHistorySidebar({ scope, selected, open }: { scope: CodexScope; selected?: string; open: (thread: CodexThread) => void }) {
   const { t } = useUI()
+  const heading = useId()
+  const list = useId()
+  const [expanded, setExpanded] = useState(true)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [archived, setArchived] = useState(false)
-  return <details className="codex-history-sidebar" open>
-    <summary>{t('Codex sessions', 'Sesiones de Codex')}</summary>
-    <label className="codex-archive-toggle"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />{t('Show archived', 'Mostrar archivadas')}</label>
-    <Sessions key={String(archived)} scope={scope} archived={archived} selected={selected} open={open} />
-  </details>
+  const [refresh, setRefresh] = useState(0)
+  return <section className="codex-history-sidebar" aria-labelledby={heading}>
+    <div className="codex-history-heading spaces-heading">
+      <h2>
+        <button type="button" className="codex-history-disclosure" aria-expanded={expanded} aria-controls={list}
+          onClick={() => { setMenuOpen(false); setExpanded(value => !value) }}>
+          <ChevronDown size={12} />
+          <span>
+            <span id={heading}>{t('Codex sessions', 'Sesiones de Codex')}</span>
+            {archived && <small className="codex-history-filter">{t('Archived', 'Archivadas')}</small>}
+          </span>
+        </button>
+      </h2>
+      {expanded && <DropdownMenu isOpen={menuOpen} onOpenChange={({ isOpen }) => setMenuOpen(isOpen)} placement="bottom-end"
+        trigger={({ triggerRef, ...props }) => <AtlassianButton {...props} ref={triggerRef} appearance="subtle" data-alfred-button="icon"
+          aria-label={t('Codex session actions', 'Acciones de sesiones de Codex')}><Ellipsis size={16} /></AtlassianButton>}>
+        <DropdownItemGroup>
+          <DropdownItem elemBefore={<RefreshCw size={14} />} onClick={() => { setMenuOpen(false); setRefresh(value => value + 1) }}>{t('Refresh sessions', 'Actualizar sesiones')}</DropdownItem>
+        </DropdownItemGroup>
+        <DropdownItemCheckboxGroup id={`${list}-filters`}>
+          <DropdownItemCheckbox id="archived" isSelected={archived} onClick={() => { setMenuOpen(false); setArchived(value => !value) }}>{t('Show archived', 'Mostrar archivadas')}</DropdownItemCheckbox>
+        </DropdownItemCheckboxGroup>
+      </DropdownMenu>}
+    </div>
+    <div id={list} className="conversation-list" hidden={!expanded}>
+      <Sessions key={`${archived}:${refresh}`} scope={scope} archived={archived} selected={selected} open={open} />
+    </div>
+  </section>
 }
