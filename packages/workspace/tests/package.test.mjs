@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url)
 // Link only this package's declared dependencies, whether installed locally or hoisted.
 async function linkWorkspaceDependencies(pkg, dev = false) {
   const { dependencies } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
-  const names = [...Object.keys(dependencies), ...(dev ? ['vite', '@vitejs/plugin-react'] : [])]
+  const names = [...Object.keys(dependencies), ...(dev ? ['vite', '@vitejs/plugin-react', 'react-grab'] : [])]
   await Promise.all(names.map(async (name) => {
     const installed = require.resolve.paths(name)?.map((base) => join(base, name))
       .find((path) => existsSync(join(path, 'package.json')))
@@ -96,10 +96,12 @@ for (const dev of [false, true])
     const html = await page.text()
     assert.match(html, /Alfred Workspace/)
     const asset = dev
-      ? /src="([^"]*main\.tsx[^"]*)"/.exec(html)
+      ? /src="([^"]*\/src\/bootstrap\.ts(?:\?[^"\s]*)?)"/.exec(html)
       : /(?:src|href)="([^"]*\/assets\/[^"]+)"/.exec(html)
-    assert.ok(asset, 'Built client references an asset.')
-    assert.equal((await fetch(new URL(asset[1], origin))).status, 200)
+    assert.ok(asset, `${dev ? 'Development' : 'Built'} client references its entry asset.`)
+    const entry = await fetch(new URL(asset[1], origin))
+    assert.equal(entry.status, 200)
+    if (dev) assert.match(entry.headers.get('content-type'), /javascript/)
     // Dictation loads the ONNX runtime by URL in both development and built packages.
     const wasm = await fetch(`${origin}/whisper-runtime/ort-wasm-simd-threaded.jsep.wasm`)
     assert.equal(wasm.status, 200)

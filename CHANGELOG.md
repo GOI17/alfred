@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.1](https://github.com/GOI17/alfred/compare/v1.9.0...v1.9.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **workspace:** keep header actions visible and integrate React Grab ([#259](https://github.com/GOI17/alfred/issues/259)) ([dc276d0](https://github.com/GOI17/alfred/commit/dc276d024d2419d33f5a4d34d63129a416c4a910))
+
 ## [1.9.0](https://github.com/GOI17/alfred/compare/v1.8.0...v1.9.0) (2026-11-30)
 
 
