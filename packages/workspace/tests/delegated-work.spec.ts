@@ -64,6 +64,8 @@ test('reviews real approval and delivery state, compares local changes, and pers
     expect(await files.git('rev-parse', 'HEAD')).toBe(head)
     expect(await files.git('diff', '--cached')).toBe('')
     await page.reload()
+    // Navigation can finish before the responsive toolbar is mounted.
+    await expect(page.getByLabel('Message for Alfred')).toBeVisible()
     await workspaceAction(page, 'Delegated work')
     await expect(dock.getByRole('button', { name: /Greeting review.*Reviewed/ })).toBeVisible()
 
@@ -76,7 +78,10 @@ test('reviews real approval and delivery state, compares local changes, and pers
     await expect.poll(async () => (await current()).conversations.find(item => item.id === id)?.messages.some(message => message.adjustsDeliveryId && message.text === 'Keep it short')).toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   } finally {
-    if (projectId) await page.request.delete(`/api/projects/${projectId}`)
-    await rm(files.root, { recursive: true, force: true })
+    try {
+      if (projectId) await page.request.delete(`/api/projects/${projectId}`, { timeout: 2000 })
+    } finally {
+      await rm(files.root, { recursive: true, force: true })
+    }
   }
 })

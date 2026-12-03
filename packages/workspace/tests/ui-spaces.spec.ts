@@ -50,6 +50,34 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByLabel('Message for Alfred')).toBeVisible()
 })
 
+test('workspace header keeps action icons visible when resized', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Resize a desktop window across the header breakpoints')
+  const header = page.locator('.workspace-header-unified')
+  const search = header.getByRole('button', { name: 'Search workspace', exact: true })
+  const terminal = header.getByRole('button', { name: 'Terminal', exact: true })
+  const searchDialog = page.getByRole('dialog', { name: 'Search workspace' })
+
+  for (const width of [1021, 1020, 701]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const button of [search, terminal]) {
+      const icon = button.locator('[data-workspace-icon] svg')
+      await expect(icon).toBeVisible()
+      await expect(icon).toBeInViewport({ ratio: 1 })
+    }
+  }
+  await search.click()
+  await expect(searchDialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(searchDialog).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expect(search).toBeHidden()
+  await header.getByRole('button', { name: 'Workspace actions' }).click()
+  await expect(search.locator('[data-workspace-icon] svg')).toBeVisible()
+  await search.click()
+  await expect(searchDialog).toBeVisible()
+})
+
 test('new conversation aligns its icon and label at the start of the sidebar button', async ({ page }) => {
   await sidebar(page)
   const button = page.locator('.sidebar').getByRole('button', { name: 'New conversation', exact: true })

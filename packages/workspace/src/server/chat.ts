@@ -17,6 +17,7 @@ import { validateAttachments } from './attachments.js'
 import type { Store } from './store.js'
 import type { Vault } from './vault.js'
 import { workspaceTools } from './workspace-files.js'
+import { toolActivityLog } from './tool-activity.js'
 import { providerError } from './provider-error.js'
 import { generateWithRecovery, modelRequestOptions } from './chat-recovery.js'
 import type { Capabilities, CapabilityRequest } from './agent-access.js'
@@ -474,6 +475,7 @@ export class Chat {
   }
   private async generate(id: string, root: string, model: LanguageModel, messages: ModelMessage[], run: Run, text: string) {
     let lastNotice = 0
+    const activity = toolActivityLog(run.partial, () => this.changed())
     let failed = false
     let completed = false
     let capabilities: Capabilities | undefined
@@ -598,12 +600,7 @@ export class Chat {
           else segments.push({ kind: 'response', text })
           notify()
         },
-        tool: (name) => {
-          // Tool events, not text heuristics, delimit public progress updates.
-          const last = run.partial.segments?.at(-1)
-          if (last?.kind === 'response') last.kind = 'activity'
-          run.partial.notes.push(`Tool: ${name}`); notify()
-        },
+        tool: activity.record,
         retry: (notice) => {
           run.state = { status: 'running', detail: notice }
           run.partial.notes.push(notice)
@@ -625,6 +622,7 @@ export class Chat {
         this.lastStates[id] = { status: 'error', detail: message.slice(0, 600) }
       }
     } finally {
+      activity.finishUnresolved()
       if (failed || run.controller.signal.aborted) run.partial.consumptionIncomplete = true
       let cleanupTimer: ReturnType<typeof setTimeout> | undefined
       try {

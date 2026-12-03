@@ -37,42 +37,14 @@ on:
       - ".release-please-manifest.json"
       - "release-please-config.json"
   pull_request:
-    paths:
-      - "install.sh"
-      - "package.json"
-      - "packaging/homebrew/**"
-      - "packaging/runtime/**"
-      - "scripts/build-runtime.mjs"
-      - "scripts/*workspace*"
-      - "packages/cli/**"
-      - "packages/agent-harness/**"
-      - "packages/workspace/**"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/workspace-native.yml"
-      - "scripts/build-setup-tui*"
-      - "scripts/setup/**"
-      - "packages/setup-tui/**"
-      - "scripts/runtime-archive.mjs"
-      - "scripts/runtime-smoke-download.mjs"
-      - "scripts/verify-runtime.mjs"
-      - "scripts/publish-runtime-assets.mjs"
-      - "scripts/runtime-distribution.test.mjs"
-      - "packages/memory-server/scripts/setup.mjs"
-      - "packages/memory-server/scripts/alfred.mjs"
-      - "scripts/generate-homebrew-formula.mjs"
-      - "scripts/generate-homebrew-formula.test.mjs"
-      - "scripts/homebrew-release-workflow.test.mjs"
-      - "scripts/validate-homebrew.mjs"
-      - "scripts/validate-release-automation.mjs"
-      - "scripts/release-package-versions.mjs"
-      - ".github/workflows/homebrew.yml"
-      - ".github/workflows/release-homebrew-tap.yml"
-      - ".github/workflows/release-please.yml"
-      - ".release-please-manifest.json"
-      - "release-please-config.json"
+    branches: [main]
 
 permissions:
   contents: read
+
+concurrency:
+  group: homebrew-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   workspace-native:
@@ -109,6 +81,7 @@ jobs:
   verify-runtime:
     needs: workspace-native
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel, macos-15]
     runs-on: ${{ matrix.os }}
@@ -149,6 +122,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/alfred-runtime-deps"
           cp packaging/runtime/package{,-lock}.json "$RUNNER_TEMP/alfred-runtime-deps/"
           (cd "$RUNNER_TEMP/alfred-runtime-deps" && npm ci --prefix "$RUNNER_TEMP/alfred-runtime-deps" --omit=dev --ignore-scripts --no-audit --no-fund --workspaces=false)
+      - name: Stage Chromium for isolated runtime smoke
+        if: matrix.os == 'macos-15' || matrix.os == 'ubuntu-22.04'
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/runtime-browsers" >> "$GITHUB_ENV"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/runtime-browsers"
+          cli="$RUNNER_TEMP/alfred-runtime-deps/node_modules/playwright/cli.js"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            node "$cli" install --with-deps chromium
+          else
+            node "$cli" install chromium
+          fi
       - name: Verify selected runtime with no checkout dependencies
         run: |
           REVISION=$(git rev-parse HEAD)
@@ -157,4 +141,23 @@ jobs:
             --dependencies "$RUNNER_TEMP/alfred-runtime-deps/node_modules" \
             --workspace-native "$RUNNER_TEMP/alfred-workspace-native" \
             --output "$RUNNER_TEMP/alfred-runtime-candidate" --exploratory
-          node scripts/verify-runtime.mjs "$RUNNER_TEMP/alfred-runtime-candidate"
+          if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then
+            node scripts/verify-runtime.mjs "$RUNNER_TEMP/alfred-runtime-candidate" --workspace-browser
+          else
+            node scripts/verify-runtime.mjs "$RUNNER_TEMP/alfred-runtime-candidate"
+          fi
+
+  required:
+    name: Homebrew preflight
+    if: always()
+    needs: [workspace-native, validate, verify-runtime]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Homebrew check to pass
+        env:
+          NATIVE: ${{ needs.workspace-native.result }}
+          VALIDATE: ${{ needs.validate.result }}
+          RUNTIME: ${{ needs.verify-runtime.result }}
+        run: |
+          echo "Native: $NATIVE; formula: $VALIDATE; runtime: $RUNTIME"
+          test "$NATIVE" = success && test "$VALIDATE" = success && test "$RUNTIME" = success

@@ -1,0 +1,10 @@
+.codex-history-setting { margin: 0 0 16px; }
+.codex-history-sidebar { margin: 12px 0; padding: 12px 0; border-top: 1px solid var(--ds-border); }
+.codex-history-sidebar summary { cursor: pointer; font-weight: 600; }
+.codex-archive-toggle { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
+.codex-session-group { margin: 8px 0; }
+.codex-session-group h4 { margin: 0 0 4px; color: var(--ds-text-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-dialog.codex-transcript { width: min(720px, calc(100% - 24px)); }
+.codex-message-list { display: grid; gap: 10px; padding: 0; list-style: none; }
+.codex-message-list li { min-width: 0; padding: 12px; border: 1px solid var(--ds-border); border-radius: 8px; }
+.codex-message-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

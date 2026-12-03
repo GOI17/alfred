@@ -7,6 +7,7 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   testIgnore: [
     'chat-lab',
+    'react-grab', // Only available in the development chat lab
     'ui-primitives',
     'workspace-search', // Vite fixture served by playwright.ui.config.ts
     'chat-controls',
@@ -19,6 +20,7 @@ export default defineConfig({
     'device-connection',
     'desktop-pairing',
     'harnesses',
+    'codex-history',
   ].map((name) => `**/${name}.spec.ts`),
   workers: 1,
   timeout: 30_000,

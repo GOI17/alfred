@@ -76,3 +76,11 @@ Esta integración reutiliza recursos con el motor, modelo y permisos de Alfred. 
 `tests/harnesses.test.ts` usa directorios personales y repositorios temporales, un modelo controlado y conexiones MCP simuladas. `tests/harnesses.spec.ts` comprueba catálogo, vista previa, comandos del compositor, selección persistente, importación MCP y actualización sin recargar en escritorio y teléfono. No se usan cuentas reales ni llamadas de pago.
 
 Referencias de formatos: [Codex](https://learn.chatgpt.com/docs/config-file/config-reference), [skills de Claude Code](https://code.claude.com/docs/en/skills), [MCP de Claude Code](https://code.claude.com/docs/en/mcp), [configuración de OpenCode](https://opencode.ai/docs/config/), [Pi](https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent/docs).
+
+## Historial local de Codex (solo lectura)
+
+Esta función es independiente de la importación de recursos. Abre Alfred desde su dirección local y activa **Ajustes → Integraciones de agentes → Mostrar chats de Codex**. La barra lateral muestra **Sesiones de Codex**, agrupadas por proyecto y worktree cuando la ruta coincide. Las demás aparecen en **Sesiones sin proyecto**. Puedes alternar a las archivadas, cargar más sesiones y actualizar la lista sin recargar Alfred.
+
+Alfred usa el [App Server de Codex](https://developers.openai.com/codex/app-server/) de la CLI que encuentra en el `PATH` del servidor (en Windows requiere `codex.exe`). Lee las sesiones disponibles para el usuario que ejecuta Alfred, incluido un `CODEX_HOME` configurado. No pide una exportación ni otra conexión de cuenta. No incluye chats de `chatgpt.com` ni sesiones que solo estén en la nube.
+
+Al abrir una sesión, Alfred solicita sus mensajes de texto. No muestra adjuntos ni salidas de herramientas, no reanuda sesiones y no guarda una copia del historial. Desactivar el ajuste oculta la sección y bloquea las rutas de historial; las sesiones originales de Codex no se modifican desde Alfred.

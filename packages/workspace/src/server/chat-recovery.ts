@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { streamText, stepCountIs, type LanguageModel, type ModelMessage, type LanguageModelUsage, type ToolSet } from 'ai'
 import { claudeFamilyId, type ModelOptions } from '../shared/reasoning-effort.js'
+import type { ToolEvent } from './tool-activity.js'
 
 export function openAIOptions({ reasoningEffort, serviceTier }: ModelOptions = {}) {
   return { openai: { store: false, ...(reasoningEffort ? { reasoningEffort, forceReasoning: true } : {}), ...(serviceTier ? { serviceTier } : {}) } }
@@ -50,7 +51,7 @@ export async function generateWithRecovery(options: {
   tools: ToolSet
   signal: AbortSignal
   text: (text: string) => void
-  tool: (name: string) => void
+  tool: (event: ToolEvent) => void
   usage?: (usage: LanguageModelUsage, callId: string) => void | Promise<void>
   checkpoint?: (messages: ModelMessage[]) => Promise<void>
   retry: (notice: string) => void
@@ -74,15 +75,18 @@ export async function generateWithRecovery(options: {
         model: options.model, messages, system: options.system, tools: options.tools,
         abortSignal: options.signal, stopWhen: [stepCountIs(12), () => options.signal.aborted],
         maxOutputTokens: 8192, maxRetries: 0, ...modelRequestOptions(options.model, options.modelOptions),
+        // Apply public activity before step usage and checkpoints snapshot it.
+        onChunk: ({ chunk }) => {
+          if (chunk.type === 'text-delta') options.text(chunk.text)
+          else if (chunk.type === 'tool-call' || chunk.type === 'tool-result' || chunk.type === 'tool-error' || chunk.type === 'tool-output-denied') options.tool(chunk)
+        },
         onStepFinish: async ({ response, usage }) => { completed = [...response.messages]; await options.usage?.(usage, `${attemptId}:${stepIndex++}`); await options.checkpoint?.([...messages, ...completed]) },
       })
       for await (const part of output.fullStream) {
         if (part.type === 'text-delta') {
           unfinishedText += part.text
-          options.text(part.text)
         } else if (part.type === 'tool-call') {
           uncertainTools = true
-          options.tool(part.toolName)
         } else if (part.type === 'finish-step') {
           unfinishedText = ''
           uncertainTools = false

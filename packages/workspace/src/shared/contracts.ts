@@ -56,9 +56,27 @@ export const deliveryReportSchema = z.object({
   files: z.array(z.string().min(1).max(4000)).max(50),
 })
 export type DeliveryReport = z.infer<typeof deliveryReportSchema>
+
+const activityCount = z.number().int().nonnegative()
+const toolActivitySchema = z.object({
+  status: z.enum(['pending', 'succeeded', 'failed', 'rejected', 'stopped', 'partial', 'deferred', 'unknown']),
+  durationMs: activityCount.optional(),
+  paths: z.array(z.string().max(300)).max(20).optional(),
+  program: z.string().max(40).optional(),
+  capability: z.enum(['terminal', 'mcp']).optional(),
+  mcp: z.string().max(160).optional(),
+  bytes: activityCount.optional(), entries: activityCount.optional(),
+  savedCount: activityCount.optional(),
+  savedPaths: z.array(z.string().max(300)).max(20).optional(),
+  exitCode: z.number().int().nullable().optional(), truncated: z.boolean().optional(),
+  errorCode: z.enum(['ENOENT', 'EACCES', 'EPERM', 'EISDIR', 'ENOTDIR', 'invalid-input']).optional(),
+})
+export type ToolActivity = z.infer<typeof toolActivitySchema>
 export const messageSchema = z.object({
   id: z.string().uuid(), role: z.enum(['user', 'assistant']), text: z.string(),
   createdAt: z.string(), notes: z.array(z.string()).default([]),
+  // Keys are indexes into the append-only notes array. Legacy notes remain readable.
+  toolActivity: z.record(z.string().regex(/^(0|[1-9]\d*)$/), toolActivitySchema).optional(),
   attachments: attachmentsSchema.optional(),
   segments: z.array(z.object({ kind: z.enum(['activity', 'response', 'result']), text: z.string() })).optional(),
   contextUsage: contextUsageSchema.optional(),

@@ -8,6 +8,7 @@ export default defineConfig({
   testDir: './tests',
   testMatch: [
     'chat-lab.spec.ts',
+    'react-grab.spec.ts',
     'ui-spaces.spec.ts',
     'notification-preferences.spec.ts',
     'worktree-dialog.spec.ts',
@@ -15,6 +16,7 @@ export default defineConfig({
     'delegated-work.spec.ts',
     'device-connection.spec.ts',
     'harnesses.spec.ts',
+    'codex-history.spec.ts',
   ],
   workers: 1,
   timeout: 30_000,

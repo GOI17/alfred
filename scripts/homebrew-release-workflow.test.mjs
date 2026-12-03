@@ -92,6 +92,7 @@ test("builds locked runtime assets and verifies publication before accessing the
   const tap = workflow.indexOf("repository: GOI17/homebrew-alfred");
   const push = workflow.indexOf("git push origin HEAD:main");
   assert.ok(build > 0 && build < verify && verify < publish && publish < tap && tap < push);
+  assert.match(workflow, /node scripts\/verify-runtime\.mjs "\$RUNNER_TEMP\/alfred-runtime-assets" --workspace-browser/);
   assert.match(workflow, /--source-revision "\$REVISION" --builder-revision "\$REVISION"/);
   assert.match(workflow, /npm ci --prefix "\$RUNNER_TEMP\/alfred-runtime-deps" --omit=dev --ignore-scripts --no-audit --no-fund/);
   assert.match(workflow, /GH_TOKEN: \$\{\{ github.token \}\}/);
@@ -257,6 +258,23 @@ test('Workspace release stages locked assets and architecture-specific native ar
   assert.match(workspace, /workspace test:chat/);
   assert.match(workspace, /workspace-test-network-guard\.mjs/);
   assert.doesNotMatch(native, /continue-on-error/);
+});
+
+
+test('required preflight checks run on all main PRs and retain browser diagnostics', () => {
+  const workspace = readFileSync(resolve(root, '.github/workflows/workspace.yml'), 'utf8');
+  const homebrew = readFileSync(resolve(root, '.github/workflows/homebrew.yml'), 'utf8');
+  for (const [yaml, name] of [[workspace, 'Workspace'], [homebrew, 'Homebrew']]) {
+    assert.match(yaml, /pull_request:\s*\n\s+branches: \[main\]\s*\n\s*permissions:/);
+    assert.ok(yaml.includes(`name: ${name} preflight\n    if: always()`));
+    assert.doesNotMatch(yaml, /continue-on-error/);
+  }
+  assert.match(workspace, /test "\$VERIFY" = success && test "\$BROWSER" = success/);
+  assert.match(homebrew, /test "\$NATIVE" = success && test "\$VALIDATE" = success && test "\$RUNTIME" = success/);
+  assert.match(workspace, /Retain Playwright reports and traces\s+if: always\(\)/);
+  assert.match(workspace, /workspace test:ui workspace-search\.spec\.ts --reporter=list,html/);
+  assert.match(homebrew, /verify-runtime\.mjs .* --workspace-browser/);
+  assert.match(workflow, /verify-runtime\.mjs .* --workspace-browser/);
 });
 
 

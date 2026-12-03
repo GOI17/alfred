@@ -5,6 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createApp } from '../src/server/app.js'
 import { gitFixture } from './fixtures.js'
+import { mockCodex } from './codex-history-fixture.js'
 
 // Fail closed: this test process must never contact a real provider.
 globalThis.fetch = async () => { throw new Error('External fetch is disabled in the chat lab') }
@@ -61,7 +62,7 @@ const model = new MockLanguageModelV4({
 })
 const { app, service } = await createApp({
   directory: join(files.root, 'data'), token: 'alfred-chat-lab-only', dev: true, model,
-  harnessEnvironment: { home: harnessHome, env: { PATH: '' } },
+  harnessEnvironment: await mockCodex(harnessHome, join(files.repository, 'nested')),
 })
 // A synthetic connection makes the real composer available without contacting a provider.
 await service.store.update((db) => {

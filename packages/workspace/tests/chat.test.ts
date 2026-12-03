@@ -131,13 +131,15 @@ it('does not write until approval and handles multiple requested writes one at a
       }),
     }),
   })
-  const { service, conversation, repository } = await setup(model)
+  const { service, conversation, repository, root } = await setup(model)
   await service.chat.start(conversation.id, 'Propón dos archivos', 'openai')
   await expect.poll(() => service.state().agents[conversation.id]?.status).toBe('waiting')
   await expect(readFile(join(repository, 'one.txt'))).rejects.toThrow()
   await expect(readFile(join(repository, 'two.txt'))).rejects.toThrow()
   const first = service.state().agents[conversation.id].approval
   if (!first) throw new Error('Missing first approval')
+  const live = service.state().conversations[0].messages.at(-1)!
+  expect(Object.values(live.toolActivity ?? {})).toContainEqual({ status: 'pending', paths: [first.path] })
   service.chat.decide(conversation.id, first.id, true)
   await expect.poll(() => service.state().agents[conversation.id]?.approval?.id).not.toBe(first.id)
   const second = service.state().agents[conversation.id].approval
@@ -146,6 +148,13 @@ it('does not write until approval and handles multiple requested writes one at a
   await expect.poll(() => service.state().agents[conversation.id]?.status).toBe('idle')
   expect(await readFile(join(repository, first.path), 'utf8')).toBe(`Content for ${first.path}`)
   await expect(readFile(join(repository, second.path))).rejects.toThrow()
+  const saved = (await new Store(join(root, 'data')).open()).conversation(conversation.id)!.messages.at(-1)!
+  expect(saved.notes.filter(note => note === 'Tool: write_file')).toHaveLength(2)
+  expect(Object.values(saved.toolActivity ?? {})).toEqual(expect.arrayContaining([
+    { status: 'succeeded', paths: [first.path], durationMs: expect.any(Number) },
+    { status: 'rejected', paths: [second.path], durationMs: expect.any(Number) },
+  ]))
+  expect(JSON.stringify(saved.toolActivity)).not.toContain('Content for')
   expect(service.conversation(conversation.id).messages.at(-1)?.segments).toEqual([
     { kind: 'activity', text: 'Voy a proponer dos archivos.' },
     { kind: 'result', text: 'Cambios revisados.' },
