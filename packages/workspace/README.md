@@ -35,6 +35,8 @@ pnpm --filter @alfred-labs/workspace browser:install
 
 Si usas el servidor de desarrollo directo, abre `http://localhost:4310` y usa el código que configuraste arriba. **Agregar proyecto** abre directamente el selector nativo de carpetas del sistema operativo. Elige una carpeta y Alfred obtiene el nombre automáticamente; cancelar no agrega nada. Solo se aceptan carpetas, incluidas las vacías. Si seleccionas una subcarpeta de un repositorio Git, se agrega la raíz del repositorio con su nombre. Después crea una conversación. Las fuentes se sirven localmente; la interfaz no depende de Google Fonts.
 
+En desarrollo puedes usar [React Grab](https://www.react-grab.com/) para señalar un elemento de la interfaz. Mantén pulsado **⌘C** (macOS) o **Ctrl+C** (Windows/Linux) hasta activar el selector y haz clic en el elemento. Luego pega el contexto en el chat. El atajo no activa el selector dentro de campos de edición y React Grab no se incluye en producción.
+
 El selector se abre en el escritorio de la computadora que ejecuta Alfred y requiere acceder por `localhost`. macOS usa su diálogo de carpetas y Windows el diálogo del Shell; Linux necesita Zenity o KDialog y una sesión gráfica. El alta mediante selector nativo no está disponible desde un teléfono, otra computadora, una sesión SSH o un servidor sin escritorio. Los proyectos ya agregados siguen disponibles en los clientes remotos. No se suben ni se copian archivos desde el navegador.
 
 Para ejecutar la compilación de producción:
