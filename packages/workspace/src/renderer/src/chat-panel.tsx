@@ -1,7 +1,6 @@
-import { DisclosureChevron } from './components/ui/icon'
 import { takeMessageNavigation } from './search-message-navigation'
 import { flushSync } from 'react-dom'
-import { memo, useContext, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useContext, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpRight, Square, Ellipsis, Sparkles, X, Mic, Paperclip, AudioWaveform, Bot, SlidersHorizontal } from './components/ui/icon'
 import type { AgentState, Conversation, PublicState, ProviderId } from '../../shared/contracts'
 import { attachmentMediaType, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES, type Attachment } from '../../shared/attachments'
@@ -17,66 +16,16 @@ import { VoiceSession } from './voice-session'
 import { ComposerInput } from './composer-input'
 import { ModelPicker } from './model-picker'
 import { SubagentsPanel } from './subagents-panel'
-import { VirtualMessage } from './virtual-message'
+import { MessageList } from './chat-messages'
 import { MessageNavigation } from './message-navigation'
 import { ChatQuotes } from './quote-selection'
 import { ContextPermissions } from './context-permissions'
 import { useUI } from './ui-preferences'
 import { useChatReading } from './use-chat-reading'
-import { MessageAttachments } from './message-attachments'
-import { ToolActivityNote } from './tool-activity-note'
-import './assets/attachments.css'
 import './assets/message-queue.css'
-import './assets/message-phases.css'
 
-// Message rendering must remain available if the connection drops after startup.
-import Markdown from './message-markdown'
 type Props = { conversation: Conversation; state: PublicState; agent?: AgentState; settings: () => void }
 export function ChatPanel(props: Props) { return <ConversationChat key={props.conversation.id} {...props} /> }
-// Stable message references from incremental state updates skip historic Markdown work.
-const ChatMessage = memo(function ChatMessage({ message, conversationId, active }: {
-  message: Conversation['messages'][number]; conversationId: string; active: boolean
-}) {
-  const { t, language } = useUI()
-  return <article className="message" data-role={message.role}>
-            <div className="message-avatar">{message.role === 'user' ? t('You', 'Tú') : 'a·'}</div>
-            <div className="message-content">
-              <div className="message-heading">{message.role === 'user' ? t('You', 'Tú') : t('Assistant', 'Asistente')}<time>{new Date(message.createdAt).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' })}</time></div>
-              {!!message.attachments?.length && <MessageAttachments files={message.attachments} />}
-              {message.role === 'assistant' && message.segments?.length ? <div className="message-phases">
-                {message.segments.some((segment) => segment.kind === 'activity') && <details className="message-activity" open={active ? true : undefined}>
-                  <summary className="workspace-disclosure"><DisclosureChevron />{t('Activity', 'Actividad')}</summary>
-                  {message.segments.filter((segment) => segment.kind === 'activity').map((segment, index) => <div className="markdown message-phase" key={index}><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>)}
-                </details>}
-                {message.segments.filter((segment) => segment.kind !== 'activity').map((segment, index) => <section className="message-result" key={index}>
-                  <h3>{segment.kind === 'result' ? t('Result', 'Resultado') : active ? t('Response in progress', 'Respuesta en curso') : t('Partial response', 'Respuesta parcial')}</h3>
-                  <div className="markdown"><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>
-                </section>)}
-              </div> : <div className="markdown"><Markdown conversationId={conversationId}>{message.text}</Markdown></div>}
-              {message.notes.length > 0 && <details className="tool-notes">
-                <summary className="workspace-disclosure"><DisclosureChevron />{t('Tool log and notices', 'Herramientas y avisos')} · {message.notes.length}</summary>
-                {message.notes.map((note, index) => {
-                  const activity = message.toolActivity?.[index]
-                  return activity ? <ToolActivityNote key={index} text={note} activity={activity} /> : <p key={index}>{note}</p>
-                })}
-              </details>}
-            </div>
-          </article>
-})
-// Composer updates must not recreate the historic list or its children.
-const MessageList = memo(function MessageList({ messages, conversationId, busy, scroller }: {
-  messages: Conversation['messages']; conversationId: string; busy: boolean; scroller: RefObject<HTMLDivElement | null>
-}) {
-  return messages.map((message, index) => <MessageRow key={message.id} message={message} conversationId={conversationId}
-    active={busy && index === messages.length - 1} scroller={scroller} initial={index >= messages.length - 8} />)
-})
-const MessageRow = memo(function MessageRow({ message, conversationId, active, scroller, initial }: {
-  message: Conversation['messages'][number]; conversationId: string; active: boolean; scroller: RefObject<HTMLDivElement | null>; initial: boolean
-}) {
-  return <VirtualMessage id={message.id} role={message.role} scroller={scroller} initial={initial}>
-    <ChatMessage message={message} conversationId={conversationId} active={active} />
-  </VirtualMessage>
-})
 const emptyQueue: NonNullable<Conversation['queue']> = []
 function ConversationChat({ conversation, state, agent, settings }: Props) {
   const commandId = useId()

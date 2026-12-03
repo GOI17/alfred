@@ -1,6 +1,5 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { CodexThread } from '../shared/codex-history.js'
 import type { Project } from '../shared/contracts.js'
 import { listWorktrees } from './git.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -10,25 +9,34 @@ import { isLoopback } from './local-access.js'
 import { CodexHistory, codexCursor, codexThreadId } from './codex-history.js'
 import type { HarnessEnvironment } from './harness-discovery.js'
 
-async function assignWorkspaces(threads: CodexThread[], projects: readonly Project[], signal: AbortSignal) {
-  const roots: NonNullable<CodexThread['workspace']>[] = projects.map(project => ({ projectId: project.id, path: project.path }))
+const scopeQuery = z.object({ projectId: z.uuid(), workspacePath: z.string().min(1).max(4096) })
+
+async function workspaceScope(projects: readonly Project[], scope: z.infer<typeof scopeQuery>, signal: AbortSignal) {
+  const unavailable = () => Object.assign(new Error('Codex history workspace was not found.'), { statusCode: 404 })
+  if (!projects.some(project => project.id === scope.projectId) || !isAbsolute(scope.workspacePath)) throw unavailable()
+  const roots = projects.map(project => ({ projectId: project.id, path: resolve(project.path), linked: false }))
   const repositories = projects.filter(project => project.kind === 'git').values()
-  // Use only registered projects; a cwd supplied by Codex never becomes a command's cwd.
+  // Use only registered projects; neither a requested path nor a Codex cwd becomes a command's cwd.
   await Promise.all(Array.from({ length: Math.min(projects.length, 6) }, async () => {
     for (const project of repositories) {
-      if (signal.aborted) return
+      signal.throwIfAborted()
       const trees = await listWorktrees(project).catch(() => [])
       for (const tree of trees) if (tree.path && resolve(tree.path) !== resolve(project.path)) {
-        roots.push({ projectId: project.id, path: tree.path, branch: tree.branch })
+        roots.push({ projectId: project.id, path: resolve(tree.path), linked: true })
       }
     }
   }))
-  roots.sort((a, b) => resolve(b.path).length - resolve(a.path).length || Number(!!a.branch) - Number(!!b.branch) || a.projectId.localeCompare(b.projectId))
-  for (const thread of threads) if (isAbsolute(thread.cwd)) {
-    thread.workspace = roots.find(root => {
-      const child = relative(root.path, thread.cwd)
+  signal.throwIfAborted()
+  roots.sort((a, b) => b.path.length - a.path.length || Number(a.linked) - Number(b.linked) || a.projectId.localeCompare(b.projectId))
+  const path = resolve(scope.workspacePath)
+  if (!roots.some(root => root.projectId === scope.projectId && root.path === path)) throw unavailable()
+  return (cwd: string) => {
+    if (!isAbsolute(cwd)) return false
+    const match = roots.find(root => {
+      const child = relative(root.path, cwd)
       return child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child)
     })
+    return match?.projectId === scope.projectId && match.path === path
   }
 }
 
@@ -78,16 +86,12 @@ export function codexHistoryRoutes(app: FastifyInstance, directory: string, proj
     return { enabled }
   })
   app.get(`${path}/threads`, { onRequest: [local, allowed] }, async (request, reply) => {
-    const { cursor, archived } = z.object({ cursor: codexCursor.optional(), archived: z.enum(['true', 'false']).optional() }).parse(request.query)
-    return run(reply, async signal => {
-      const result = await history.list(archived === 'true', cursor, signal)
-      if (result.threads.length) await assignWorkspaces(result.threads, projects(), signal)
-      return result
-    })
+    const { cursor, archived, ...scope } = scopeQuery.extend({ cursor: codexCursor.optional(), archived: z.enum(['true', 'false']).optional() }).parse(request.query)
+    return run(reply, async signal => history.list(archived === 'true', cursor, signal, await workspaceScope(projects(), scope, signal)))
   })
   app.get(`${path}/threads/:id`, { onRequest: [local, allowed] }, async (request, reply) => {
     const { id } = z.object({ id: codexThreadId }).parse(request.params)
-    const { cursor } = z.object({ cursor: codexCursor.optional() }).parse(request.query)
-    return run(reply, signal => history.read(id, cursor, signal))
+    const { cursor, ...scope } = scopeQuery.extend({ cursor: codexCursor.optional() }).parse(request.query)
+    return run(reply, async signal => history.read(id, cursor, signal, await workspaceScope(projects(), scope, signal)))
   })
 }

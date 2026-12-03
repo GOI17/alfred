@@ -79,8 +79,8 @@ Referencias de formatos: [Codex](https://learn.chatgpt.com/docs/config-file/conf
 
 ## Historial local de Codex (solo lectura)
 
-Esta función es independiente de la importación de recursos. Abre Alfred desde su dirección local y activa **Ajustes → Integraciones de agentes → Mostrar chats de Codex**. La barra lateral muestra **Sesiones de Codex**, agrupadas por proyecto y worktree cuando la ruta coincide. Las demás aparecen en **Sesiones sin proyecto**. Puedes alternar a las archivadas, cargar más sesiones y actualizar la lista sin recargar Alfred.
+Esta función es independiente de la importación de recursos. Abre Alfred desde su dirección local y activa **Ajustes → Integraciones de agentes → Mostrar chats de Codex**. La barra lateral muestra una sección **Sesiones de Codex** separada de los chats de Alfred para el proyecto y worktree seleccionados. Las sesiones de otros worktrees, de otros proyectos o sin proyecto asociado no se muestran. Puedes alternar a las archivadas, cargar más sesiones y actualizar la lista sin recargar Alfred.
 
 Alfred usa el [App Server de Codex](https://developers.openai.com/codex/app-server/) de la CLI que encuentra en el `PATH` del servidor (en Windows requiere `codex.exe`). Lee las sesiones disponibles para el usuario que ejecuta Alfred, incluido un `CODEX_HOME` configurado. No pide una exportación ni otra conexión de cuenta. No incluye chats de `chatgpt.com` ni sesiones que solo estén en la nube.
 
-Al abrir una sesión, Alfred solicita sus mensajes de texto. No muestra adjuntos ni salidas de herramientas, no reanuda sesiones y no guarda una copia del historial. Desactivar el ajuste oculta la sección y bloquea las rutas de historial; las sesiones originales de Codex no se modifican desde Alfred.
+Al abrir una sesión, los mensajes de texto se cargan en el panel principal, con el mismo visor y formato Markdown de las conversaciones de Alfred. No muestra adjuntos ni salidas de herramientas, no reanuda sesiones y no guarda una copia del historial. Desactivar el ajuste oculta la sección y bloquea las rutas de historial; las sesiones originales de Codex no se modifican desde Alfred.

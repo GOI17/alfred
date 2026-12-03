@@ -6,19 +6,19 @@ import { useUI } from './ui-preferences'
 const path = '/codex-history'
 const Preferences = createContext<{ enabled?: boolean; local: boolean; busy: boolean; error: string; change?: (enabled: boolean) => void }>({ local: false, busy: false, error: '' })
 
-export function CodexHistoryPreferences({ children }: { children: ReactNode }) {
+export function CodexHistoryPreferences({ children, active = true }: { children: ReactNode; active?: boolean }) {
   const local = isLoopbackHost(location.hostname)
   const [enabled, setEnabled] = useState<boolean>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   useEffect(() => {
-    if (!local) return
+    if (!local || !active) return
     const controller = new AbortController()
     void api<{ enabled: boolean }>(path, undefined, 'GET', controller.signal).then(result => {
       if (!controller.signal.aborted) setEnabled(result.enabled)
     }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)) })
     return () => controller.abort()
-  }, [local])
+  }, [local, active])
   async function change(next: boolean) {
     if (!local || saving || enabled === undefined) return
     setSaving(true)
@@ -27,7 +27,7 @@ export function CodexHistoryPreferences({ children }: { children: ReactNode }) {
     catch (error) { setError(errorMessage(error)) }
     finally { setSaving(false) }
   }
-  return <Preferences.Provider value={{ local, enabled, busy: saving, error, change }}>{children}</Preferences.Provider>
+  return <Preferences.Provider value={{ local, enabled: active ? enabled : undefined, busy: saving, error, change }}>{children}</Preferences.Provider>
 }
 
 export function useCodexHistoryPreferences() { return useContext(Preferences) }
@@ -40,7 +40,7 @@ export function CodexHistorySetting() {
       {t('Show Codex chats', 'Mostrar chats de Codex')}
     </label>
     <p className="field-note">{local
-      ? t('Automatically discover local Codex sessions. Alfred shows them in read-only mode without importing them.', 'Descubre automáticamente las sesiones locales de Codex. Alfred las muestra en modo de solo lectura sin importarlas.')
+      ? t('Show local Codex sessions for the active project and worktree. Sessions open in read-only mode without being imported.', 'Muestra las sesiones locales de Codex del proyecto y worktree activos. Se abren en modo de solo lectura sin importarlas.')
       : t('Open Alfred at its local address to view Codex history.', 'Abre Alfred desde su dirección local para ver el historial de Codex.')}</p>
     {error && <p role="alert" className="error-text">{error}</p>}
   </div>

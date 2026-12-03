@@ -9,8 +9,8 @@ import { hasUnseenCompletion } from './agent-completion'
 import { WorkspaceAgentSummary } from './workspace-agent-summary'
 import { useUI } from './ui-preferences'
 import { SidebarResizer } from './sidebar-resizer'
-import { CodexHistorySidebar } from './codex-history-sidebar'
-import { useCodexHistoryPreferences } from './codex-history-preferences'
+import { CodexHistorySidebar, type CodexScope } from './codex-history-sidebar'
+import type { CodexThread } from '../../shared/codex-history'
 import './assets/spaces.css'
 
 const spaceColors = ['#203e30', '#253b59', '#50334f', '#51402c', '#29494c']
@@ -30,7 +30,8 @@ function lastActivity(item: Conversation) {
     return Number.isFinite(time) ? Math.max(latest, time) : latest
   }, -Infinity)
 }
-export function Sidebar({ state, project, conversation, workspacePath, connected, mobileOpen, selectProject, selectConversation, addSpace, choosingSpace, closeChooser, addProject, addConversation, removeProject, removeConversation, settings, close, desktopToggle, projectGroups, activeGroup, selectGroup, saveGroup, inScope, isProjectChat, canAddConversation, pinnedIds, togglePin }: {
+export function Sidebar({ state, project, conversation, workspacePath, connected, mobileOpen, selectProject, selectConversation, addSpace, choosingSpace, closeChooser, addProject, addConversation, removeProject, removeConversation, settings, close, desktopToggle, projectGroups, activeGroup, selectGroup, saveGroup, inScope, isProjectChat, canAddConversation, pinnedIds, togglePin, codexScope, codexThreadId, openCodexThread }: {
+  codexScope?: CodexScope; codexThreadId?: string; openCodexThread: (thread: CodexThread) => void
   pinnedIds: ReadonlySet<string>; togglePin: (id: string) => void
   projectGroups: ProjectGroup[]; activeGroup?: ProjectGroup; selectGroup: (id: string) => void; saveGroup: (group: ProjectGroup) => Promise<boolean>
   inScope: (chat: Conversation) => boolean; isProjectChat: (chat: Conversation) => boolean; canAddConversation: boolean
@@ -84,7 +85,6 @@ export function Sidebar({ state, project, conversation, workspacePath, connected
     const age = today - calendarDay(time)
     groups[pinnedIds.has(item.id) ? 0 : age <= 0 ? 1 : age === 1 ? 2 : age < 7 ? 3 : 4].items.push(item)
   })
-  const { enabled: codexHistoryEnabled } = useCodexHistoryPreferences()
   function historyStatus(chat: Conversation) {
     const current = state.agents[chat.id]?.status || 'idle'
     if (current === 'idle' && !hasUnseenCompletion(chat)) return null
@@ -98,9 +98,10 @@ export function Sidebar({ state, project, conversation, workspacePath, connected
     } satisfies Record<typeof status, [WorkspaceIcon, string]>)[status]
     return <small className="conversation-status" data-status={status}><Indicator size={12} /> {label}</small>
   }
+  const sidebarStyle: CSSProperties & { '--space-color': string } = { '--space-color': spaceColor(activeGroup?.id || project?.id || '') }
   return <>
     <button className="sidebar-scrim" data-open={mobileOpen} aria-label={t('Close sidebar', 'Cerrar barra lateral')} onClick={close} />
-    <aside className="sidebar" style={{ '--space-color': spaceColor(activeGroup?.id || project?.id || '') } as CSSProperties} data-open={mobileOpen} inert={mobile && !mobileOpen} aria-hidden={mobile && !mobileOpen}>
+    <aside className="sidebar" style={sidebarStyle} data-open={mobileOpen} inert={mobile && !mobileOpen} aria-hidden={mobile && !mobileOpen}>
       <div className="brand"><span className="space-brand-mark" aria-hidden="true">a.</span><span>alfred</span>
         <Button variant="ghost" size="icon" onClick={settings} aria-label={t('Settings', 'Ajustes')} title={t('Settings', 'Ajustes')}><Settings2 size={16} /></Button>
         <span className="mobile-only"><Button variant="ghost" size="icon" onClick={close} aria-label={t('Close sidebar', 'Cerrar barra lateral')}><PanelLeftClose size={18} /></Button></span>
@@ -128,8 +129,8 @@ export function Sidebar({ state, project, conversation, workspacePath, connected
             </section>)}
             {!conversations.length && <p className="sidebar-empty">{!activeGroup && pinnedConversations.length ? t('No conversations in this worktree yet.', 'Todavía no hay conversaciones en este worktree.') : t('No conversations yet.', 'Todavía no hay conversaciones.')}</p>}
           </nav>
+          {codexScope && <CodexHistorySidebar key={JSON.stringify(codexScope)} scope={codexScope} selected={codexThreadId} open={openCodexThread} />}
         </> : <button className="project-item" onClick={addSpace}><Folder size={18} /><span>{t('Your first space', 'Tu primer espacio')}</span></button>}
-        {codexHistoryEnabled && <CodexHistorySidebar projects={state.projects} />}
       </div>
       {!connected && <p className="sidebar-connection" role="status">{t('Reconnecting…', 'Reconectando…')}</p>}
       <ProjectGroups groups={projectGroups} active={activeGroup} selectGroup={selectGroup} saveGroup={saveGroup} choosingSpace={choosingSpace} closeChooser={closeChooser} addProject={addProject} addSpace={addSpace} projects={state.projects} current={project?.id} selectProject={selectProject} renderProject={(item, active, open) => (

@@ -10,8 +10,8 @@ export const codexThreadId = z.uuid()
 export const codexCursor = z.string().min(1).max(4096)
 const thread = z.object({ id: codexThreadId, cwd: z.string().max(4096), name: z.string().nullish(), preview: z.string().nullish(), updatedAt: z.number().int().min(0).max(8_640_000_000_000) })
 const page = z.object({ data: z.array(z.unknown()), nextCursor: codexCursor.nullish() })
-const metadata = z.object({ thread: z.object({ id: codexThreadId, historyMode: z.string().optional() }) })
-const turns = z.object({ thread: z.object({ id: codexThreadId, turns: z.array(z.object({ items: z.array(z.unknown()) })) }) })
+const metadata = z.object({ thread: z.object({ id: codexThreadId, cwd: z.string().max(4096), historyMode: z.string().optional() }) })
+const turns = z.object({ thread: z.object({ id: codexThreadId, cwd: z.string().max(4096), turns: z.array(z.object({ items: z.array(z.unknown()) })) }) })
 const item = z.object({ type: z.string(), text: z.string().optional(), content: z.array(z.unknown()).optional() })
 const textInput = z.object({ type: z.literal('text'), text: z.string() })
 const response = z.object({ id: z.number(), result: z.unknown().optional(), error: z.object({ code: z.number() }).optional() })
@@ -23,7 +23,7 @@ type Call = (method: 'initialize' | 'thread/list' | 'thread/read' | 'thread/item
 function failure(message: string, statusCode = 503) { return Object.assign(new Error(message), { statusCode }) }
 
 /** Short-lived stdio connection. Never answers server requests or starts/resumes a thread. */
-async function withCodex<T>(binary: string, home: string, env: NodeJS.ProcessEnv, signal: AbortSignal, use: (call: Call) => Promise<T>) {
+async function withCodex<T>(binary: string, home: string, env: NodeJS.ProcessEnv, signal: AbortSignal, load: (call: Call) => Promise<T>) {
   signal.throwIfAborted()
   const child = spawn(binary, ['app-server', '--listen', 'stdio://', '-c', 'analytics.enabled=false'], {
     cwd: home, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
@@ -78,7 +78,7 @@ async function withCodex<T>(binary: string, home: string, env: NodeJS.ProcessEnv
     await call('initialize', { clientInfo: { name: 'alfred_workspace', title: 'Alfred Workspace', version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false, explicitGatewayOauth: true } })
     if (stopped) throw stopped
     send({ method: 'initialized' })
-    const result = await use(call)
+    const result = await load(call)
     if (stopped) throw stopped
     return result
   } finally {
@@ -123,26 +123,36 @@ export class CodexHistory {
     } finally { this.running-- }
   }
 
-  list(archived: boolean, cursor: string | undefined, signal: AbortSignal): Promise<CodexThreadPage> {
+  list(archived: boolean, cursor: string | undefined, signal: AbortSignal, matches: (cwd: string) => boolean): Promise<CodexThreadPage> {
     return this.use(signal, async (call) => {
-      const result = page.parse(await call('thread/list', {
-        archived, cursor, limit: 50, sortKey: 'updated_at', modelProviders: [], sourceKinds: ['cli', 'vscode', 'appServer', 'exec', 'unknown'],
-      }))
-      const threads = new Map<string, CodexThreadPage['threads'][number]>()
-      for (const entry of result.data) {
-        const parsed = thread.safeParse(entry)
-        if (!parsed.success) continue
-        const { id, name, preview, cwd, updatedAt } = parsed.data
-        threads.set(id, { id, title: (name?.trim() || preview?.trim() || '').replace(/\s+/g, ' ').slice(0, 160), cwd, updatedAt })
+      const visited = new Set<string | undefined>()
+      // Skip a bounded number of empty scoped pages without requiring repeated clicks.
+      for (let scan = 0; scan < 5; scan++) {
+        visited.add(cursor)
+        const result = page.parse(await call('thread/list', {
+          archived, cursor, limit: 50, sortKey: 'updated_at', modelProviders: [], sourceKinds: ['cli', 'vscode', 'appServer', 'exec', 'unknown'],
+        }))
+        const threads = new Map<string, CodexThreadPage['threads'][number]>()
+        for (const entry of result.data) {
+          const parsed = thread.safeParse(entry)
+          if (!parsed.success) continue
+          const { id, name, preview, cwd, updatedAt } = parsed.data
+          if (!matches(cwd)) continue
+          threads.set(id, { id, title: (name?.trim() || preview?.trim() || '').replace(/\s+/g, ' ').slice(0, 160), updatedAt })
+        }
+        cursor = result.nextCursor ?? undefined
+        if (cursor !== undefined && visited.has(cursor)) cursor = undefined
+        if (threads.size || !cursor) return { threads: [...threads.values()], nextCursor: cursor ?? null }
       }
-      return { threads: [...threads.values()], nextCursor: result.nextCursor === cursor ? null : result.nextCursor ?? null }
+      return { threads: [], nextCursor: cursor ?? null }
     })
   }
 
-  read(threadId: string, cursor: string | undefined, signal: AbortSignal): Promise<CodexTranscriptPage> {
+  read(threadId: string, cursor: string | undefined, signal: AbortSignal, matches: (cwd: string) => boolean): Promise<CodexTranscriptPage> {
     return this.use(signal, async (call) => {
       const { thread } = metadata.parse(await call('thread/read', { threadId, includeTurns: false }))
       if (thread.id !== threadId) throw failure('Codex returned a different session.')
+      if (!matches(thread.cwd)) throw failure('Codex session was not found in this workspace.', 404)
       if (thread.historyMode === 'paginated') {
         const result = page.parse(await call('thread/items/list', { threadId, cursor, limit: messageLimit, sortDirection: 'asc' }))
         const messages = result.data.flatMap(entry => {
@@ -156,6 +166,7 @@ export class CodexHistory {
       if (!Number.isInteger(offset)) throw failure('Invalid Codex history cursor.', 400)
       const legacy = turns.parse(await call('thread/read', { threadId, includeTurns: true })).thread
       if (legacy.id !== threadId) throw failure('Codex returned a different session.')
+      if (!matches(legacy.cwd)) throw failure('Codex session was not found in this workspace.', 404)
       const messages: CodexMessage[] = []
       let index = 0
       for (const turn of legacy.turns) for (const entry of turn.items) {

@@ -1,9 +1,7 @@
 export interface CodexThread {
   id: string
   title: string
-  cwd: string
   updatedAt: number
-  workspace?: { projectId: string; branch?: string; path: string }
 }
 
 export interface CodexThreadPage {

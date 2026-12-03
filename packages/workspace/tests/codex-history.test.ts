@@ -1,9 +1,9 @@
 import { afterEach, expect, it } from 'vitest'
-import { rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createApp } from '../src/server/app.js'
 import { gitFixture } from './fixtures.js'
-import { codexIds, literalMessage, mockCodex } from './codex-history-fixture.js'
+import { answer, codexIds, literalMessage, mockCodex } from './codex-history-fixture.js'
 
 const base = '/api/codex-history'
 const cleanup: (() => Promise<unknown>)[] = []
@@ -15,7 +15,9 @@ async function fixture() {
   const worktree = join(files.root, 'linked worktree')
   await files.git('worktree', 'add', '-b', 'feature', worktree)
   const directory = join(files.root, 'data')
-  const environment = await mockCodex(join(files.root, 'home'), join(worktree, 'nested'))
+  const otherPath = join(files.root, 'other project')
+  await mkdir(otherPath)
+  const environment = await mockCodex(join(files.root, 'home'), join(worktree, 'nested'), otherPath)
   async function open() {
     const { app, service } = await createApp({ directory, token: 'codex-fixture-only', serve: false, harnessEnvironment: environment })
     cleanup.push(() => app.close())
@@ -26,7 +28,7 @@ async function fixture() {
       app.inject({ ...options, url, remoteAddress: options.remoteAddress ?? '127.0.0.1', headers: { cookie, host: 'localhost', ...options.headers } })
     return { app, service, request }
   }
-  return { ...files, worktree, open, ...await open() }
+  return { ...files, worktree, otherPath, open, ...await open() }
 }
 
 it('requires local authentication and opt-in, persists the setting, and blocks forwarding', async () => {
@@ -48,27 +50,41 @@ it('requires local authentication and opt-in, persists the setting, and blocks f
   expect((await restarted.request(`${base}/threads/${codexIds.active}`)).statusCode).toBe(403)
 })
 
-it.skipIf(process.platform === 'win32')('lists and groups sessions, reads paginated and legacy text, and does not cache responses', async () => {
+it.skipIf(process.platform === 'win32')('isolates project roots and worktrees for listing and reading, including archived sessions', async () => {
   const f = await fixture()
   const project = await f.service.addProject(f.repository)
+  const other = await f.service.addProject(f.otherPath)
   await f.request(base, { method: 'PUT', payload: { enabled: true } })
-  const list = await f.request(`${base}/threads`)
+  const scope = (projectId: string, workspacePath: string) => new URLSearchParams({ projectId, workspacePath }).toString()
+  const root = scope(project.id, project.path), linked = scope(project.id, f.worktree), otherRoot = scope(other.id, other.path)
+  const list = await f.request(`${base}/threads?${linked}`)
   expect(list.statusCode, list.body).toBe(200)
   expect(list.headers['cache-control']).toBe('no-store')
-  expect(list.json()).toMatchObject({ threads: [{ id: codexIds.active, workspace: { projectId: project.id, path: f.worktree, branch: 'feature' } }], nextCursor: 'next list+page' })
-  const second = (await f.request(`${base}/threads?cursor=next%20list%2Bpage`)).json()
-  expect(second.threads).toHaveLength(1)
-  expect(second.threads[0]).toMatchObject({ id: codexIds.unmatched })
-  expect(second.threads[0]).not.toHaveProperty('workspace')
-  expect((await f.request(`${base}/threads?archived=true`)).json().threads[0]).toMatchObject({ id: codexIds.archived })
-  const read = await f.request(`${base}/threads/${codexIds.active}`)
+  expect(list.json()).toEqual({ threads: [{ id: codexIds.active, title: 'Active session', updatedAt: 1740000000 }], nextCursor: 'next list+page' })
+  expect((await f.request(`${base}/threads?${linked}&cursor=next%20list%2Bpage`)).json()).toEqual({ threads: [], nextCursor: null })
+  expect((await f.request(`${base}/threads?${root}`)).json()).toEqual({ threads: [], nextCursor: null })
+  expect((await f.request(`${base}/threads?${otherRoot}`)).json().threads).toEqual([{ id: codexIds.other, title: 'Other project session', updatedAt: 1740000000 }])
+  expect((await f.request(`${base}/threads?${linked}&archived=true`)).json().threads[0]).toMatchObject({ id: codexIds.archived })
+  expect((await f.request(`${base}/threads?${root}&archived=true`)).json()).toEqual({ threads: [], nextCursor: null })
+  expect((await f.request(`${base}/threads`)).statusCode).toBe(400)
+  expect((await f.request(`${base}/threads?${scope(other.id, f.worktree)}`)).statusCode).toBe(404)
+  expect((await f.request(`${base}/threads?${scope(project.id, join(f.worktree, 'nested'))}`)).statusCode).toBe(404)
+  for (const query of [root, otherRoot]) {
+    const response = await f.request(`${base}/threads/${codexIds.active}?${query}`)
+    expect(response.statusCode).toBe(404)
+    expect(response.body).not.toContain(literalMessage)
+  }
+  expect((await f.request(`${base}/threads/${codexIds.unmatched}?${linked}`)).statusCode).toBe(404)
+  expect((await f.request(`${base}/threads/${codexIds.archived}?${root}`)).statusCode).toBe(404)
+  const read = await f.request(`${base}/threads/${codexIds.active}?${linked}`)
+  expect(read.statusCode, read.body).toBe(200)
   expect(read.headers['cache-control']).toBe('no-store')
   expect(read.json()).toEqual({ messages: [{ role: 'user', text: literalMessage, truncated: false }], nextCursor: 'next items+page' })
-  expect((await f.request(`${base}/threads/${codexIds.active}?cursor=next%20items%2Bpage`)).json()).toEqual({ messages: [{ role: 'assistant', text: 'Synthetic answer', truncated: false }], nextCursor: null })
-  const legacy = (await f.request(`${base}/threads/${codexIds.archived}`)).json()
+  expect((await f.request(`${base}/threads/${codexIds.active}?${linked}&cursor=next%20items%2Bpage`)).json()).toEqual({ messages: [{ role: 'assistant', text: answer, truncated: false }], nextCursor: null })
+  const legacy = (await f.request(`${base}/threads/${codexIds.archived}?${linked}`)).json()
   expect(legacy.messages).toHaveLength(100)
   expect(legacy.nextCursor).toBe('legacy:100')
-  expect((await f.request(`${base}/threads/${codexIds.archived}?cursor=legacy:100`)).json()).toEqual({ messages: [{ role: 'assistant', text: 'Legacy message 100', truncated: false }], nextCursor: null })
-  expect((await f.request(`${base}/threads/invalid`)).statusCode).toBe(400)
+  expect((await f.request(`${base}/threads/${codexIds.archived}?${linked}&cursor=legacy:100`)).json()).toEqual({ messages: [{ role: 'assistant', text: 'Legacy message 100', truncated: false }], nextCursor: null })
+  expect((await f.request(`${base}/threads/invalid?${linked}`)).statusCode).toBe(400)
   expect((await f.request('/api/state')).body).not.toContain('Active session')
 })

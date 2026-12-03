@@ -11,7 +11,9 @@ import { mockCodex } from './codex-history-fixture.js'
 globalThis.fetch = async () => { throw new Error('External fetch is disabled in the chat lab') }
 const files = await gitFixture()
 const harnessHome = join(files.root, 'harness-home')
+const otherProject = join(files.root, 'codex other project')
 await mkdir(harnessHome)
+await mkdir(otherProject)
 await mkdir(join(files.repository, '.opencode/commands'), { recursive: true })
 await mkdir(join(files.repository, '.opencode/skills/lab-skill'), { recursive: true })
 await mkdir(join(files.repository, '.opencode/agents'), { recursive: true })
@@ -62,7 +64,7 @@ const model = new MockLanguageModelV4({
 })
 const { app, service } = await createApp({
   directory: join(files.root, 'data'), token: 'alfred-chat-lab-only', dev: true, model,
-  harnessEnvironment: await mockCodex(harnessHome, join(files.repository, 'nested')),
+  harnessEnvironment: await mockCodex(harnessHome, join(files.repository, 'nested'), otherProject),
 })
 // A synthetic connection makes the real composer available without contacting a provider.
 await service.store.update((db) => {
