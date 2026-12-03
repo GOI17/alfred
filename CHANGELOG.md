@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/GOI17/alfred/compare/v1.9.1...v1.10.0) (2026-12-03)
+
+
+### Features
+
+* **workspace:** integrate Codex history, browser tabs and delegated work ([#262](https://github.com/GOI17/alfred/issues/262)) ([82c1126](https://github.com/GOI17/alfred/commit/82c11268917f96330d720a613cb2242b30f98d8b))
+
 ## [1.9.1](https://github.com/GOI17/alfred/compare/v1.9.0...v1.9.1) (2026-12-03)
 
 
