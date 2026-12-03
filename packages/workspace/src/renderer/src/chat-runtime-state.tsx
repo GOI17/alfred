@@ -3,23 +3,25 @@ import type { AgentState } from '../../shared/contracts'
 import { api, errorMessage } from './api'
 import { useUI } from './ui-preferences'
 
-type Operation = 'send' | 'stop' | 'queue'
+type Operation = 'send' | 'stop' | 'queue' | 'resume' | 'discard-recovery'
 type RequestState = { operation: Operation; phase: 'pending' | 'confirmed' | 'uncertain' }
 
 /** Serialize mutations; a lost response is not evidence that a mutation failed. */
 export function useChatRequest(conversationId: string, onError: (message: string) => void) {
   const lock = useRef(false)
   const [request, setRequest] = useState<RequestState>()
-  async function perform(operation: Operation, path: string, body: object = {}) {
+  async function perform<T = unknown>(operation: Operation, path: string, body: object = {}, rejection?: (result: T) => string | undefined) {
     if (lock.current) return false
     lock.current = true
     onError('')
     setRequest({ operation, phase: 'pending' })
     try {
-      await api(`/conversations/${conversationId}/${path}`, body)
+      const result = await api<T>(`/conversations/${conversationId}/${path}`, body)
+      const rejected = rejection?.(result)
       setRequest({ operation, phase: 'confirmed' })
       lock.current = false
-      return true
+      if (rejected) onError(rejected)
+      return !rejected
     } catch (error) {
       // Keep the lock: the server may have accepted the operation before disconnecting.
       setRequest({ operation, phase: 'uncertain' })
@@ -37,7 +39,7 @@ export function ChatRuntimeState({ agent, request }: { agent?: AgentState; reque
     message = t('The operation could not be confirmed. It will not be retried. Review the conversation and actual changes before reloading or sending again. Your draft and partial results are preserved.', 'No se pudo confirmar la operación. No se reintentará. Revisa la conversación y los cambios reales antes de recargar o volver a enviar. Se conservan el borrador y los resultados parciales.')
   } else if (request?.operation === 'stop' && request.phase === 'pending') {
     message = t('Stop requested. Waiting for the agent; previous effects are not undone.', 'Detención solicitada. Esperando al agente; no se revierten los efectos anteriores.')
-  } else if (agent?.status === 'error') {
+  } else if (agent?.status === 'error' && !agent.recovery) {
     message = t('The agent encountered an error. Review partial results and changes before continuing. Nothing will be resent automatically.', 'El agente encontró un error. Revisa los resultados parciales y los cambios antes de continuar. No se reenviará nada automáticamente.')
   } else if (agent?.status === 'waiting') {
     message = agent.approval ? t('Waiting for approval.', 'Esperando aprobación.') : t('The agent is waiting.', 'El agente está en espera.')

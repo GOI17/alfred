@@ -11,7 +11,7 @@ import './assets/attachments.css'
 import './assets/message-phases.css'
 
 // External transcripts might not have timestamps or native Alfred metadata.
-export type DisplayMessage = Pick<Message, 'id' | 'role' | 'text'> & Partial<Pick<Message, 'createdAt' | 'notes' | 'attachments' | 'segments' | 'toolActivity'>> & { truncated?: boolean }
+export type DisplayMessage = Pick<Message, 'id' | 'role' | 'text'> & Partial<Pick<Message, 'createdAt' | 'notes' | 'attachments' | 'segments' | 'toolActivity' | 'unknownToolOutcome'>> & { truncated?: boolean }
 
 // Stable message references from incremental state updates skip historic Markdown work.
 const ChatMessage = memo(function ChatMessage({ message, conversationId, active, assistantName }: {
@@ -33,6 +33,7 @@ const ChatMessage = memo(function ChatMessage({ message, conversationId, active,
                   <div className="markdown"><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>
                 </section>)}
               </div> : <div className="markdown"><Markdown conversationId={conversationId}>{message.text}</Markdown></div>}
+              {message.unknownToolOutcome && <p className="tool-notes">{t('The outcome of a tool in this response could not be confirmed.', 'No se pudo confirmar el resultado de una herramienta de esta respuesta.')}</p>}
               {message.truncated && <small>{t('Message shortened for display.', 'Mensaje abreviado para mostrarlo aquí.')}</small>}
               {!!message.notes?.length && <details className="tool-notes"><summary className="workspace-disclosure"><DisclosureChevron />{t('Tool log and notices', 'Herramientas y avisos')} · {message.notes.length}</summary>{message.notes.map((note, index) => {
                   const activity = message.toolActivity?.[index]

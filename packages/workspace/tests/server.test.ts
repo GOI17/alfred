@@ -63,6 +63,40 @@ it('requires authentication, checks origins, and never returns provider secrets'
     'test-provider-secret',
   )
 })
+it('reports a blocked resume and only archives the specified interrupted attempt', async () => {
+  const { app, cookie, service, repository } = await setup()
+  const project = await service.addProject(repository)
+  const conversation = await service.addConversation(project.id, repository)
+  const attemptId = randomUUID()
+  const createdAt = new Date().toISOString()
+  const queued = { id: randomUUID(), text: 'Next message', attachments: [], provider: 'openai' as const, createdAt }
+  await service.store.updateConversation(conversation.id, current => {
+    current!.queuePaused = true
+    current!.queue = [queued]
+    current!.execution = { provider: 'openai', messages: '[]', uncertain: true, partial: {
+      id: attemptId, role: 'assistant', text: 'Partial response', createdAt, notes: ['Tool: write_file'],
+      toolActivity: { 0: { status: 'pending', paths: ['hello.txt'] } },
+    } }
+  })
+  const post = (path: string, payload = {}) => app.inject({ method: 'POST', url: `/api/conversations/${conversation.id}/${path}`, headers: { cookie }, payload })
+  await service.adapter.legacyBindings!.recover()
+  const recovery = { reason: 'unknown-tool-outcome', attemptId }
+  expect(service.state().agents[conversation.id]).toMatchObject({ status: 'error', recovery })
+  expect(service.state().conversations[0].messages.at(-1)).toMatchObject({ id: attemptId, text: 'Partial response', toolActivity: { 0: { status: 'unknown' } } })
+  expect((await post('queue/resume')).json()).toEqual({ ok: false, status: 'blocked', recovery })
+  await post('stop')
+  expect((await post('queue/discard-recovery', { attemptId: randomUUID() })).json()).toEqual({ ok: false })
+  expect(service.conversation(conversation.id).execution?.uncertain).toBe(true)
+  expect((await post('queue/discard-recovery', { attemptId })).json()).toEqual({ ok: true })
+  expect(service.conversation(conversation.id)).toMatchObject({ queuePaused: true, queue: [queued], messages: [
+    { id: attemptId, text: 'Partial response', consumptionIncomplete: true, unknownToolOutcome: true },
+  ] })
+  expect(service.conversation(conversation.id).execution).toBeUndefined()
+  expect(await readFile(join(repository, 'hello.txt'), 'utf8')).toBe('hello\n')
+  // A missing provider must be reported as paused, not successful execution.
+  expect((await post('queue/resume')).json()).toMatchObject({ ok: false, status: 'paused', detail: expect.any(String) })
+})
+
 it('reviews explicit deliveries without touching Git and links adjustments to the normal queue', async () => {
   const { app, cookie, service, repository, git } = await setup()
   const project = await service.addProject(repository)

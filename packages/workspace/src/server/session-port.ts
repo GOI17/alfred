@@ -1,4 +1,4 @@
-import type { AgentState, Message, PermissionMode, ProviderId } from '../shared/contracts.js'
+import type { AgentState, Message, PermissionMode, ProviderId, QueueResumeResult } from '../shared/contracts.js'
 import type { Attachment } from '../shared/attachments.js'
 import type { HarnessSelection } from '../shared/harnesses.js'
 
@@ -14,7 +14,8 @@ export interface SessionPort {
   start(id: string, text: string, provider: ProviderId, attachments?: Attachment[], mode?: 'queue' | 'interrupt'): Promise<void>
   requestDeliveryChanges?(id: string, deliveryId: string, text: string, provider: ProviderId): Promise<void>
   stop(id: string): Promise<void>
-  resume(id: string): Promise<void>
+  resume(id: string): Promise<QueueResumeResult | void>
+  discardRecovery?(id: string, attemptId: string): Promise<boolean>
   removeQueued(id: string, messageId: string): Promise<void>
   decide(id: string, approvalId: string, accepted: boolean): void
   setPermission(id: string, mode: PermissionMode): Promise<void>

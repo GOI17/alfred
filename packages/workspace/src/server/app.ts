@@ -27,6 +27,7 @@ import {
   panes,
   permissionModeSchema,
   providerId,
+  type QueueResumeResult,
 } from '../shared/contracts.js'
 import { deliveryInbox, deliveryState } from '../shared/delegated-work.js'
 import { attachmentsSchema } from '../shared/attachments.js'
@@ -334,13 +335,22 @@ export async function createApp(options: {
     await service.chat.removeQueued(id(request.params), messageId)
     return { ok: true }
   })
-  app.post('/api/conversations/:id/queue/resume', async (request) => {
-    const conversation = service.conversation(id(request.params))
-    await service.mutate(async () => {
-      await service.workspace(service.conversation(conversation.id))
-      await service.chat.resume(conversation.id)
+  app.post('/api/conversations/:id/queue/resume', async (request): Promise<QueueResumeResult> => {
+    const conversationId = id(request.params)
+    return service.mutate(async () => {
+      await service.workspace(service.conversation(conversationId))
+      // Adapters returning void acknowledge the request, not execution.
+      return await service.chat.resume(conversationId) ?? { ok: true, status: 'accepted' }
     })
-    return { ok: true }
+  })
+  app.post('/api/conversations/:id/queue/discard-recovery', async (request) => {
+    const conversationId = id(request.params)
+    const { attemptId } = z.object({ attemptId: z.string().uuid() }).parse(request.body)
+    return service.mutate(async () => {
+      service.conversation(conversationId)
+      const discarded = await service.chat.discardRecovery?.(conversationId, attemptId)
+      return { ok: discarded === true }
+    })
   })
   app.post('/api/conversations/:id/title/regenerate', async (request) => {
     if (!service.chat.regenerateTitle) throw new Error('This runtime does not support title regeneration.')

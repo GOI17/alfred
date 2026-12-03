@@ -106,6 +106,44 @@ for (const uncertain of [false, true]) test(`stop waits for response and does no
   expect(calls).toBe(1)
 })
 
+test('blocked recovery asks before discarding and keeps the queue paused', async ({ page }) => {
+  const actions: unknown[] = []
+  await page.route('**/api/conversations/fixture/queue/*', route => {
+    expect(route.request().url()).toContain('/queue/discard-recovery')
+    actions.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/tests/chat-runtime.html?recovery=blocked')
+  const discard = page.getByRole('button', { name: 'Descartar intento interrumpido' })
+  const resume = page.getByRole('button', { name: 'Reanudar cola' })
+  const dialog = page.getByRole('dialog', { name: '¿Descartar el intento interrumpido?' })
+  await expect(resume).toHaveCount(0)
+  await discard.click()
+  await expect(dialog).toContainText('Los mensajes en cola seguirán pausados.')
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(actions).toEqual([])
+  await discard.click()
+  await dialog.getByRole('button', { name: 'Descartar intento', exact: true }).click()
+  await expect.poll(() => actions).toEqual([{ attemptId: 'partial' }])
+  // Simulate the state update from the server; it does not automatically resume.
+  await page.getByRole('button', { name: 'idle', exact: true }).click()
+  await expect(resume).toBeEnabled()
+  await expect(page.getByText('Resultado parcial conservado', { exact: true })).toBeVisible()
+  expect(actions).toHaveLength(1)
+})
+
+test('a blocked resume response does not claim the model resumed', async ({ page }) => {
+  await page.route('**/api/conversations/fixture/queue/resume', route => route.fulfill({ json: {
+    ok: false, status: 'blocked', recovery: { reason: 'unknown-tool-outcome', attemptId: 'partial' },
+  } }))
+  await page.goto('/tests/chat-runtime.html?recovery=paused')
+  await page.getByRole('button', { name: 'Reanudar cola' }).click()
+  await expect(page.getByRole('alert')).toContainText('La cola sigue pausada')
+  await expect(page.getByText('Cola pausada · 0')).toBeVisible()
+})
+
 for (const reducedMotion of ['reduce', 'no-preference'] as const) test(`streaming preserves reading and focus; motion=${reducedMotion}`, async ({ page }) => {
   await page.emulateMedia({ reducedMotion })
   await page.getByRole('button', { name: 'Cargar historial', exact: true }).click()

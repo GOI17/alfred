@@ -82,6 +82,7 @@ export const messageSchema = z.object({
   contextUsage: contextUsageSchema.optional(),
   consumedTokens: z.number().int().nonnegative().optional(),
   consumptionIncomplete: z.boolean().optional(),
+  unknownToolOutcome: z.literal(true).optional(),
   delivery: deliveryReportSchema.extend({ workspacePath: z.string(), reviewedAt: z.string().optional() }).optional(),
   adjustsDeliveryId: z.string().uuid().optional(),
 })
@@ -137,7 +138,12 @@ export interface AgentState {
   status: 'idle' | 'running' | 'waiting' | 'error'
   detail?: string
   approval?: { id: string; path: string; content: string }
+  recovery?: { reason: 'unknown-tool-outcome'; attemptId: string }
 }
+export type QueueResumeResult =
+  | { ok: true; status: 'started' | 'pending' | 'empty' | 'accepted' }
+  | { ok: false; status: 'paused'; detail: string }
+  | { ok: false; status: 'blocked'; recovery: NonNullable<AgentState['recovery']> }
 export interface PublicState {
   worktreeVersion: number
   projects: Project[]
