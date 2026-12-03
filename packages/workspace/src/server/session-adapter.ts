@@ -12,6 +12,7 @@ import type { HarnessRegistry } from './harness-runtime.js'
  */
 export interface LegacySessionBindings {
   readPath?: (id: string, root: string, path: string) => Promise<string>
+  openBrowser?: (id: string, url: string) => string
   reconfigure(id: string, apply: () => Promise<void>): Promise<void>
   recover(): Promise<void>
   capabilities?: (request: CapabilityRequest) => Promise<Capabilities>

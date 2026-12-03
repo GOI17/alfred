@@ -34,6 +34,16 @@ describe('message Markdown', () => {
     expect(html).toContain('<blockquote>')
     expect(html).not.toContain('code-editor')
   })
+  it('adds the two-destination menu only to safe conversation web links', () => {
+    const html = renderToStaticMarkup(createElement(MessageMarkdown, {
+      conversationId: 'chat',
+      children: '[web](http://localhost:3000) [file](hello.txt) [quote](#chat-quote=existing) [mail](mailto:example@example.com) [credentials](https://user:password@example.com)',
+    }))
+    expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(1)
+    expect(html).toContain('href="http://localhost:3000"')
+    expect(html).toContain('href="#chat-quote=existing"')
+    expect(html).toContain('Open in Files')
+  })
   it('does not execute HTML, unsafe links or fetch remote images', () => {
     const html = render('<script>alert(1)</script>\n\n[x](javascript:alert)\n\n![imagen](https://example.com/a.png)')
     expect(html).not.toContain('<script')

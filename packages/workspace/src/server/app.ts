@@ -430,6 +430,15 @@ export async function createApp(options: {
     )
     return { text: result.stdout, truncated: result.truncated }
   })
+  app.post('/api/conversations/:id/browser-tabs', async (request) => {
+    const { url } = z.object({ url: z.string().trim().min(1).max(4000).optional() }).parse(request.body)
+    return service.mutate(async () => service.openBrowserTab(id(request.params), url))
+  })
+  app.delete('/api/conversations/:id/browser-tabs/:tabId', async request => {
+    const { id, tabId } = z.object({ id: z.string().uuid(), tabId: z.string().uuid() }).parse(request.params)
+    await service.closeBrowserTab(id, tabId)
+    return { ok: true }
+  })
   for (const kind of ['terminal', 'browser'] as const) {
     app.get(`/api/conversations/:id/${kind}/:paneId`, { websocket: true }, (socket, request) => {
       socket.on('error', () => {})
@@ -438,12 +447,16 @@ export async function createApp(options: {
           .object({ id: z.string().uuid(), paneId: z.string().uuid() })
           .parse(request.params)
         const conversation = service.conversation(conversationId)
-        if (!panes(conversation.layout).some((pane) => pane.id === paneId && pane.kind === kind))
-          throw new Error('Panel not found.')
+        const legacy = panes(conversation.layout).some((pane) => pane.id === paneId && pane.kind === kind)
+        const tab = kind === 'browser' ? service.browserTab(conversationId, paneId) : undefined
+        if (!legacy && !tab) throw new Error('Panel not found.')
         const cwd = await service.workspace(conversation)
         if (socket.readyState !== socket.OPEN) return
         if (kind === 'terminal') service.terminals.attach(paneId, cwd, socket)
-        else await service.browsers.attach(paneId, socket)
+        else {
+          if (tab && service.browserTab(conversationId, paneId) !== tab) throw new Error('Browser tab not found.')
+          await service.browsers.attach(paneId, socket, tab?.url)
+        }
       })().catch((error) => {
         if (socket.readyState === socket.OPEN) {
           socket.send(

@@ -55,7 +55,7 @@ function targetOf(event: Extract<ToolEvent, { type: 'tool-call' }>): Partial<Too
 function resultOf(name: string, output: unknown): Partial<ToolActivity> {
   const value = record(output)
   if (value.deferred === true) return { status: 'deferred' }
-  if (((name === 'write_files' || name === 'request_access') && value.rejected === true) ||
+  if (((name === 'write_files' || name === 'request_access' || name === 'open_workspace_browser') && value.rejected === true) ||
       (name === 'write_file' && output === 'The user rejected the write. The file was not modified.'))
     return { status: 'rejected' }
   if (name === 'execute_command' && (value.exitCode === null || (typeof value.exitCode === 'number' && Number.isInteger(value.exitCode)))) {

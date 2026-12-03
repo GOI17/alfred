@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { Activity, Atom, ChevronRight, FileDiff, FileText, FolderOpen, Globe, Link2, Ellipsis, Orbit, PanelRight, Plus, Shapes, Sparkles, Star } from './components/ui/icon'
+import { workspaceBrowserUrl } from '../../shared/contracts'
+import { ChatWebLink } from './chat-web-link'
 import type { AgentState, Conversation, Project } from '../../shared/contracts'
 import { api, errorMessage } from './api'
 import { AttachmentPreview } from './message-attachments'
@@ -61,7 +63,9 @@ export function StudioInspector({ conversation, agent, project, workspaceName, o
     const Icon = item.kind === 'file' ? FileText : new URL(item.target).hostname === 'github.com' ? Link2 : Globe
     const content = <><Icon size={16} aria-hidden="true" /><span>{item.name}</span></>
     return item.kind === 'url'
-      ? <a key={item.target} className="inspector-row inspector-resource" href={item.target} target="_blank" rel="noreferrer" title={item.target}>{content}</a>
+      ? workspaceBrowserUrl.safeParse(item.target).success
+        ? <ChatWebLink key={item.target} className="inspector-row inspector-resource" href={item.target} conversationId={conversation.id} title={item.target}>{content}</ChatWebLink>
+        : <a key={item.target} className="inspector-row inspector-resource" href={item.target} target="_blank" rel="noreferrer" title={item.target}>{content}</a>
       : <button key={item.target} type="button" className="inspector-row inspector-resource" onClick={() => openWorkspaceFile(conversation.id, item.target)} title={item.target}>{content}</button>
   }
   function attachment(file: Attachment & { key: string }) {

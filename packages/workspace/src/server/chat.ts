@@ -10,7 +10,7 @@ import { contextInputTokens } from '../shared/context-usage.js'
 import { reconcileUsage } from '../shared/usage-ledger.js'
 import { normalizeSdkUsage } from '../shared/normalize-usage.js'
 import { resolveContextCapacity } from '../shared/context-capacity.js'
-import { deliveryReportSchema, type AgentState, type Conversation, type DeliveryReport, type Message, type PermissionMode, type ProviderId, type QueuedMessage, type QueueResumeResult } from '../shared/contracts.js'
+import { deliveryReportSchema, workspaceBrowserUrl, type AgentState, type Conversation, type DeliveryReport, type Message, type PermissionMode, type ProviderId, type QueuedMessage, type QueueResumeResult } from '../shared/contracts.js'
 import { deliveryInbox, deliveryState } from '../shared/delegated-work.js'
 import type { Attachment } from '../shared/attachments.js'
 import { validateAttachments } from './attachments.js'
@@ -55,6 +55,7 @@ type Run = {
   modelOptions?: ModelOptions
 }
 export class Chat {
+  openBrowser?: (id: string, url: string) => string
   readPath?: (id: string, root: string, path: string) => Promise<string>
   notice?: (id: string, kind: 'completed' | 'error' | 'approval') => void
   capabilities?: (request: CapabilityRequest) => Promise<Capabilities>
@@ -572,8 +573,8 @@ export class Chat {
     const mode = conversation?.permissionMode || 'approval'
     const readOnly = mode === 'read-only'
     const fullAccess = mode === 'full-access'
-    const requestApproval = (title: string, content: string) => {
-      const approval = run.approvals.then(() => run.suspendRequested ? false : this.approve(title, content, run))
+    const requestApproval = (title: string, content: string, kind?: 'browser') => {
+      const approval = run.approvals.then(() => run.suspendRequested ? false : this.approve(title, content, run, kind))
       run.approvals = approval.catch(() => false)
       return approval
     }
@@ -615,9 +616,21 @@ export class Chat {
           return { prepared: true, note: 'Published only if this turn finishes successfully.' }
         },
       })
-      // Only the built-in reads and deferred delivery report are safe without a marker.
-      // Built-in writes set it after approval, immediately before touching files.
-      const selfManaged = new Set([tools.list_directory, tools.read_file, tools.write_file, tools.write_files, available.report_delivery])
+      const openBrowser = this.openBrowser
+      if (openBrowser && !readOnly) available.open_workspace_browser = tool({
+        description: 'Open a URL in a visible tab in Alfred Workspace for this conversation. Only use when the user explicitly asks to open a page in Alfred’s browser. Requires confirmation, even in full access. Does not read a page, run scripts, or open the default browser.',
+        inputSchema: z.object({ url: workspaceBrowserUrl }),
+        execute: async ({ url }, { abortSignal }) => {
+          const target = new URL(url).href
+          if (!await requestApproval('Open in Alfred Workspace', target, 'browser')) return { queued: false, rejected: true, reason: 'Not approved.' }
+          await markEffect(abortSignal)
+          const tabId = openBrowser(id, target)
+          return { queued: true, tabId, note: 'The tab loads when viewed in Alfred Workspace.' }
+        },
+      })
+      // Reads and deferred delivery are safe without a marker. Built-in writes
+      // and browser requests mark the effect after approval, just before acting.
+      const selfManaged = new Set([tools.list_directory, tools.read_file, tools.write_file, tools.write_files, available.report_delivery, available.open_workspace_browser])
       for (const [name, value] of Object.entries(available)) {
         const execute = value.execute
         if (execute) available[name] = { ...value, execute: async (input, options) => {
@@ -749,7 +762,7 @@ export class Chat {
       }
     }
   }
-  private approve(path: string, content: string, run: Run) {
+  private approve(path: string, content: string, run: Run, kind?: 'browser') {
     if (run.controller.signal.aborted) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
       const finish = (accepted: boolean) => {
@@ -764,7 +777,7 @@ export class Chat {
       const timer = setTimeout(abort, 10 * 60_000)
       run.resolveApproval = finish
       run.controller.signal.addEventListener('abort', abort, { once: true })
-      run.state = { status: 'waiting', approval: { id: randomUUID(), path, content } }
+      run.state = { status: 'waiting', approval: { id: randomUUID(), path, content, ...(kind ? { kind } : {}) } }
       this.changed()
       const id = [...this.runs].find(([, value]) => value === run)?.[0]
       if (id) this.notice?.(id, 'approval')
