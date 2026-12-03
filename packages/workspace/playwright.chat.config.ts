@@ -8,6 +8,7 @@ export default defineConfig({
   testDir: './tests',
   testMatch: [
     'chat-lab.spec.ts',
+    'react-grab.spec.ts',
     'ui-spaces.spec.ts',
     'notification-preferences.spec.ts',
     'worktree-dialog.spec.ts',
