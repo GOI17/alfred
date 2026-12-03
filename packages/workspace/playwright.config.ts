@@ -15,6 +15,7 @@ export default defineConfig({
     'notification-preferences',
     'worktree-dialog',
     'git-live',
+    'delegated-work',
     'device-connection',
     'desktop-pairing',
     'harnesses',

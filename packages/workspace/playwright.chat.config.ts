@@ -12,6 +12,7 @@ export default defineConfig({
     'notification-preferences.spec.ts',
     'worktree-dialog.spec.ts',
     'git-live.spec.ts',
+    'delegated-work.spec.ts',
     'device-connection.spec.ts',
     'harnesses.spec.ts',
   ],

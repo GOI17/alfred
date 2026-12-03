@@ -63,6 +63,39 @@ it('requires authentication, checks origins, and never returns provider secrets'
     'test-provider-secret',
   )
 })
+it('reviews explicit deliveries without touching Git and links adjustments to the normal queue', async () => {
+  const { app, cookie, service, repository, git } = await setup()
+  const project = await service.addProject(repository)
+  const conversation = await service.addConversation(project.id, repository)
+  const [requestId, reviewId, adjustId] = Array.from({ length: 3 }, () => randomUUID())
+  const createdAt = new Date().toISOString()
+  const delivery = { title: 'Delivery', summary: 'Work reported', files: ['hello.txt'], verification: '', pending: '', workspacePath: repository }
+  await service.store.updateConversation(conversation.id, current => {
+    current!.messages.push({ id: requestId, role: 'user', text: 'Original request', notes: [], createdAt }, ...[reviewId, adjustId].map(id => ({
+      id, role: 'assistant' as const, text: 'Done', notes: [], createdAt, delivery,
+    })))
+  })
+  const base = `/api/conversations/${conversation.id}`
+  const review = (deliveryId: string) => app.inject({ method: 'PUT', url: `${base}/deliveries/${deliveryId}/review`, headers: { cookie } })
+  const adjust = (deliveryId: string) => app.inject({ method: 'POST', url: `${base}/deliveries/${deliveryId}/adjustments`, headers: { cookie }, payload: { text: 'Simplify it', provider: 'openai' } })
+  const head = await git('rev-parse', 'HEAD')
+  expect((await app.inject({ method: 'PUT', url: `${base}/deliveries/${reviewId}/review` })).statusCode).toBe(401)
+  expect((await review(requestId)).statusCode).toBe(400)
+  expect((await review(reviewId)).statusCode).toBe(200)
+  const reviewedAt = service.conversation(conversation.id).messages[1].delivery?.reviewedAt
+  expect(reviewedAt).toBeTruthy()
+  expect((await review(reviewId)).statusCode).toBe(200)
+  expect(service.conversation(conversation.id).messages[1].delivery?.reviewedAt).toBe(reviewedAt)
+  expect((await adjust(reviewId)).statusCode).toBe(400)
+  // No provider is configured in this test. The adjustment remains queued.
+  expect((await adjust(adjustId)).statusCode).toBe(200)
+  expect(service.conversation(conversation.id).queue).toEqual([expect.objectContaining({ adjustsDeliveryId: adjustId, text: 'Simplify it' })])
+  expect((await adjust(adjustId)).statusCode).toBe(400)
+  expect((await review(adjustId)).statusCode).toBe(400)
+  expect(await git('rev-parse', 'HEAD')).toBe(head)
+  expect(await git('status', '--porcelain')).toBe('')
+})
+
 it('searches and previews all five projects from every workspace conversation', async () => {
   const { app, cookie, root, service } = await setup()
   const projects = []

@@ -21,14 +21,30 @@ await writeFile(join(files.repository, 'AGENTS.md'), 'Use the lab fixture only.'
 await writeFile(join(files.repository, 'opencode.jsonc'), '{"mcp":{"lab-mcp":{"type":"remote","url":"https://example.invalid/mcp","oauth":false,"headers":{"Authorization":"Bearer lab-private-header"}}}}')
 await files.git('add', '.opencode', 'AGENTS.md', 'opencode.jsonc')
 await files.git('commit', '-m', 'Add synthetic harness resources')
+const labUsage = { inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 5, text: 5, reasoning: 0 } }
 const model = new MockLanguageModelV4({
   doStream: async ({ prompt, abortSignal }) => {
     const latest = prompt.filter((message) => message.role === 'user').at(-1)
     const text = JSON.stringify(latest?.content ?? '')
+    const firstStep = prompt.at(-1)?.role === 'user'
+    const action = firstStep && (text.includes('[delegated-approval]') ? {
+      name: 'write_file', input: { path: 'hello.txt', content: 'Agent proposal\n' },
+    } : text.includes('[delegated-delivery]') ? {
+      name: 'report_delivery', input: {
+        title: 'Greeting review', summary: 'Reviewed the greeting.', verification: 'Lab check', pending: '', files: ['hello.txt'],
+      },
+    } : undefined)
     await delay(text.includes('[slow]') ? 3000 : 100, undefined, { signal: abortSignal })
     return { stream: new ReadableStream({
       async start(controller) {
         try {
+          if (action) {
+            controller.enqueue({ type: 'tool-call', toolCallId: action.name, toolName: action.name, input: JSON.stringify(action.input) })
+            controller.enqueue({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage: labUsage })
+            controller.close()
+            return
+          }
           controller.enqueue({ type: 'text-start', id: 'lab' })
           for (const delta of ['Lab response. ', 'Streaming completed.']) {
             await delay(250, undefined, { signal: abortSignal })
@@ -36,8 +52,7 @@ const model = new MockLanguageModelV4({
           }
           controller.enqueue({ type: 'text-end', id: 'lab' })
           controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' },
-            usage: { inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 },
-              outputTokens: { total: 5, text: 5, reasoning: 0 } } })
+            usage: labUsage })
           controller.close()
         } catch (error) { controller.error(error) }
       },

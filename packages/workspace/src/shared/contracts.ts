@@ -48,6 +48,14 @@ export const contextUsageSchema = z.object({
   compactionThresholdSource: z.literal('runtime').optional(),
   reserveTokens: z.number().int().nonnegative().optional(),
 })
+export const deliveryReportSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  summary: z.string().trim().min(1).max(4000),
+  verification: z.string().trim().max(2000),
+  pending: z.string().trim().max(2000),
+  files: z.array(z.string().min(1).max(4000)).max(50),
+})
+export type DeliveryReport = z.infer<typeof deliveryReportSchema>
 export const messageSchema = z.object({
   id: z.string().uuid(), role: z.enum(['user', 'assistant']), text: z.string(),
   createdAt: z.string(), notes: z.array(z.string()).default([]),
@@ -56,11 +64,13 @@ export const messageSchema = z.object({
   contextUsage: contextUsageSchema.optional(),
   consumedTokens: z.number().int().nonnegative().optional(),
   consumptionIncomplete: z.boolean().optional(),
+  delivery: deliveryReportSchema.extend({ workspacePath: z.string(), reviewedAt: z.string().optional() }).optional(),
+  adjustsDeliveryId: z.string().uuid().optional(),
 })
 export type Message = z.infer<typeof messageSchema>
 export const queuedMessageSchema = z.object({
   id: z.string().uuid(), text: z.string().max(32000), provider: providerId,
-  attachments: attachmentsSchema, createdAt: z.string(),
+  attachments: attachmentsSchema, createdAt: z.string(), adjustsDeliveryId: z.string().uuid().optional(),
 })
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>
 export const conversationSchema = z.object({
@@ -78,7 +88,7 @@ export const conversationSchema = z.object({
   // Private runtime checkpoint; omitted from public state.
   execution: z.object({
     provider: providerId, messages: z.string(), partial: messageSchema,
-    uncertain: z.boolean(),
+    uncertain: z.boolean(), delivery: deliveryReportSchema.optional(),
   }).optional(),
   compaction: z.object({
     summary: z.string(), throughMessageId: z.string().uuid(), createdAt: z.string(),
@@ -128,6 +138,13 @@ export interface GitHistory {
   commits: GitCommit[]
   changes: { status: string; path: string }[]
   hasMore: boolean
+}
+export interface GitOverview {
+  branch: string | null
+  upstream: string | null
+  remotes: string[]
+  latestCommit: GitCommit | null
+  changes: (GitHistory['changes'][number] & { lines?: { added: number; removed: number } })[]
 }
 export const browserInput = z.discriminatedUnion('type', [
   z.object({ type: z.literal('navigate'), url: z.string().max(4000), insecure: z.boolean().default(false) }),

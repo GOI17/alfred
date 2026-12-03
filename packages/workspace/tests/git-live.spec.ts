@@ -35,8 +35,10 @@ test('external edits, diffs, commits and branch switches update without reloadin
   const root = (await state(page)).projects[0].path
   const original = await git(root, 'branch', '--show-current')
   const branch = `test/live-${randomUUID()}`, subject = `External commit ${randomUUID()}`
-  await workspaceAction(page, 'Git')
-  const panel = page.locator('.git-workbench')
+  await workspaceAction(page, 'Delegated work')
+  await page.getByRole('button', { name: 'Git details', exact: true }).click()
+  await page.getByRole('button', { name: 'Open Git tools', exact: true }).click()
+  const panel = page.locator('.delegated-tools > .git-workbench')
   await panel.getByRole('navigation', { name: 'Git views' }).getByRole('button', { name: /^Changes/ }).click()
   await panel.getByLabel('Commit message').fill('Keep this draft')
   await writeFile(join(root, 'hello.txt'), `first edit ${subject}\n`)
@@ -103,8 +105,10 @@ test('Git dialogs cancel safely and confirm branch actions without native prompt
   const renamed = `${branch}-renamed`
   await git(root, 'branch', branch)
   page.on('dialog', async dialog => { await dialog.dismiss(); throw new Error('Unexpected native Git dialog') })
-  await workspaceAction(page, 'Git')
-  const panel = page.locator('.git-workbench')
+  await workspaceAction(page, 'Delegated work')
+  await page.getByRole('button', { name: 'Git details', exact: true }).click()
+  await page.getByRole('button', { name: 'Open Git tools', exact: true }).click()
+  const panel = page.locator('.delegated-tools > .git-workbench')
   await panel.getByRole('button', { name: 'Branches', exact: true }).click()
   const row = panel.locator('.git-section-heading').filter({ hasText: branch })
   await expect(row).toBeVisible()

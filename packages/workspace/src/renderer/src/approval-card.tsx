@@ -7,7 +7,7 @@ import { Button } from './components/ui/button'
 import { useUI } from './ui-preferences'
 
 export function ApprovalCard({ approval, conversationId, onError, onDecisionReceived }: {
-  approval: NonNullable<AgentState['approval']>; conversationId: string; onError: (message: string) => void
+  approval: NonNullable<AgentState['approval']>; conversationId: string; onError?: (message: string) => void
   onDecisionReceived?: (accepted: boolean) => void
 }) {
   const { t } = useUI()
@@ -32,7 +32,7 @@ export function ApprovalCard({ approval, conversationId, onError, onDecisionRece
       await api(`/conversations/${conversationId}/approval`, { approvalId: approval.id, accepted })
       setNotice(t('Decision received. Execution results will appear in the conversation.', 'Decisión recibida. Los resultados de ejecución aparecerán en la conversación.'))
     } catch (error) {
-      onError(errorMessage(error))
+      onError?.(errorMessage(error))
       setNotice(t('Could not confirm receipt. Check the conversation before taking further action; the decision will not be resent.', 'No se pudo confirmar la recepción. Revisa la conversación antes de continuar; la decisión no se reenviará.'))
       return
     } finally { setSaving(false) }

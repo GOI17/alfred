@@ -12,6 +12,7 @@ export interface SessionPort {
   partials(): Record<string, Message>
   isRunning(id: string): boolean
   start(id: string, text: string, provider: ProviderId, attachments?: Attachment[], mode?: 'queue' | 'interrupt'): Promise<void>
+  requestDeliveryChanges?(id: string, deliveryId: string, text: string, provider: ProviderId): Promise<void>
   stop(id: string): Promise<void>
   resume(id: string): Promise<void>
   removeQueued(id: string, messageId: string): Promise<void>

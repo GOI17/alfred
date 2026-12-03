@@ -7,9 +7,10 @@ import { ChatHeaderTarget } from './chat-deck'
 import { PullRequestPanel, useActivePullRequest } from './pull-request-panel'
 import { NotificationPreferences } from './notification-preferences'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { Search, Files, GitPullRequest, RefreshCw, ArrowUpRight, Folder, GitBranch, Globe, Ellipsis, Menu, MessageSquare, Plus, Smartphone, Terminal, Columns2, Sparkles, PanelLeftClose, PanelLeftOpen } from './components/ui/icon'
+import { Search, Files, GitPullRequest, RefreshCw, ArrowUpRight, Folder, GitBranch, Globe, Ellipsis, Menu, MessageSquare, ClipboardList, Plus, Smartphone, Terminal, Columns2, Sparkles, PanelLeftClose, PanelLeftOpen } from './components/ui/icon'
 import type { Conversation, Layout, Worktree } from '../../shared/contracts'
 import { panes } from '../../shared/contracts'
+import { delegatedAttention } from '../../shared/delegated-work'
 import { api, errorMessage } from './api'
 import { liveRefresh } from './live-refresh'
 import { useWorkspace } from './use-workspace'
@@ -20,7 +21,7 @@ import { onOpenWorkspaceFile, openWorkspaceFile } from './open-file'
 import { Sidebar } from './sidebar'
 import { readGroups, storeGroups, type ProjectGroup } from './project-groups'
 import { WorktreePicker } from './worktree-picker'
-import { PanelLayout, type RenderGitTool, type ToolKind, type ToolVisibility } from './panel-layout'
+import { PanelLayout, type ToolKind, type ToolVisibility } from './panel-layout'
 import { useProjectSelection } from './use-project-selection'
 import { useSpaceMemory } from './use-space-memory'
 import { useUI } from './ui-preferences'
@@ -36,8 +37,7 @@ const SettingsDialog = lazy(() => import('./project-dialogs').then(module => ({ 
 const FileSearch = lazy(() => import('./file-search'))
 const FileViewer = lazy(() => import('./file-viewer'))
 
-// The isolated design fixture may supply a replacement for one conversation's Git dock.
-export function App({ gitPreview }: { gitPreview?: { conversationId: string; label: string; render: RenderGitTool } } = {}) {
+export function App() {
   const { t } = useUI()
   const { state, authenticated, connected, refresh } = useWorkspace()
   const pwa = useWebappInstall(authenticated === true)
@@ -182,8 +182,8 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
   const prShown = !!pr && openPr === pr.url
   const conversation = state?.conversations.find((item) => item.id === conversationId && inCanvas(item)) || (activeGroup ? state?.conversations.find(inCanvas) : undefined)
   const canvasChatId = conversation?.id || ''
-  const activeGitPreview = gitPreview?.conversationId === canvasChatId ? gitPreview : undefined
-  const [toolStates, setToolStates] = useState<Record<string, { visible: ToolVisibility; maximized: ToolKind | null }>>(() => gitPreview ? { [gitPreview.conversationId]: { visible: { terminal: false, browser: false, git: true }, maximized: null } } : {})
+  const [toolStates, setToolStates] = useState<Record<string, { visible: ToolVisibility; maximized: ToolKind | null }>>({})
+  const [gitDetailsRequest, setGitDetailsRequest] = useState<{ id: string }>()
   const tools = toolStates[canvasChatId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
   useEffect(() => onOpenWorkspaceFile(request => {
     if (!state?.conversations.some(item => item.id === request.conversationId)) return
@@ -198,6 +198,8 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
   useEffect(() => { setOpenPr(''); setFileSearchConversation(''); setFilesConversation('') }, [canvasChatId, workspacePath, projectId, activeGroupId])
   const scopedState = useMemo(() => state && ({ ...state, conversations: state.conversations.filter(inScope) }), [state, inScope])
   const headerConversation = state?.conversations.find((item) => item.id === focusedChatId && deckIds.has(item.id)) || conversation
+  const headerAgent = headerConversation ? state?.agents[headerConversation.id] : undefined
+  const workAttention = useMemo(() => headerConversation ? delegatedAttention(headerConversation, headerAgent) : 0, [headerConversation, headerAgent])
   useModelCatalogPrefetch(state, headerConversation?.lastProvider || state?.providers[0]?.id || 'openai', connected)
   useEffect(() => { localStorage.setItem('alfred.sidebarCollapsed', String(desktopSidebarCollapsed)) }, [desktopSidebarCollapsed])
   useEffect(() => {
@@ -328,7 +330,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
   }
   function toggleTool(kind: ToolKind) {
     if (!conversation) return
-    if (panes(conversation.layout).some((pane) => pane.kind === kind)) showTool(kind, !tools.visible[kind])
+    if (kind === 'git' || panes(conversation.layout).some((pane) => pane.kind === kind)) showTool(kind, !tools.visible[kind])
     else addTool(kind)
   }
   function maximizeTool(kind: ToolKind) {
@@ -339,11 +341,12 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
   }
   function toolButton(kind: ToolKind) {
     if (!conversation || (mobile && kind !== 'git')) return null
-    const label = kind === 'terminal' ? 'Terminal' : kind === 'browser' ? t('Browser', 'Navegador') : activeGitPreview?.label ?? 'Git'
-    const Icon = kind === 'terminal' ? Terminal : kind === 'browser' ? Globe : GitBranch
-    const exists = panes(conversation.layout).some((pane) => pane.kind === kind)
+    const label = kind === 'terminal' ? 'Terminal' : kind === 'browser' ? t('Browser', 'Navegador') : t('Delegated work', 'Trabajo delegado')
+    const Icon = kind === 'terminal' ? Terminal : kind === 'browser' ? Globe : ClipboardList
+    const exists = kind === 'git' || panes(conversation.layout).some((pane) => pane.kind === kind)
     const shown = exists && tools.visible[kind]
-    return <Button key={kind} variant="ghost" size={mobile ? "action-row" : "icon"} disabled={busy || (!exists && panes(conversation.layout).length >= 8) || (kind === 'git' && project?.kind !== 'git')} onClick={() => toggleTool(kind)} aria-label={label} aria-pressed={shown} title={`${shown ? t('Hide', 'Ocultar') : t('Show', 'Mostrar')} ${label}`}><Icon size={18} />{mobile && label}</Button>
+    const attention = kind === 'git' ? workAttention : 0
+    return <Button key={kind} variant="ghost" size={mobile ? "action-row" : "icon"} disabled={kind !== 'git' && (busy || (!exists && panes(conversation.layout).length >= 8))} onClick={() => toggleTool(kind)} aria-label={label} aria-pressed={shown} aria-description={attention ? t(`${attention} need your attention`, `${attention} requieren tu atención`) : undefined} title={`${shown ? t('Hide', 'Ocultar') : t('Show', 'Mostrar')} ${label}`}><Icon size={18} />{mobile && label}{attention > 0 && <span className="delegated-rail-count" aria-hidden="true">{attention > 99 ? '99+' : attention}</span>}</Button>
   }
   useEffect(() => {
     let prefix = false, timer: ReturnType<typeof setTimeout>
@@ -509,7 +512,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
       {!connected && <div className="connection-banner" role="status">{t('Disconnected from the server. Agent status cannot be verified.', 'Desconectado del servidor. No se puede verificar el estado del agente.')}</div>}
       <div className="workspace-content-row">
       <div className="workspace-content-main">
-      {conversation ? <OpenCommandPalette.Provider value={openCommandPalette}><ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout renderGit={activeGitPreview?.render} gitLabel={activeGitPreview?.label} chatOptions={deckConversations} pinnedIds={pinnedIds} workspaceName={activeGroup?.name} onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (!mobile || tools.maximized === 'git') && panes(conversation.layout).some((pane) => pane.kind === tools.maximized) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider></OpenCommandPalette.Provider>
+      {conversation ? <OpenCommandPalette.Provider value={openCommandPalette}><ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout workConversation={headerConversation ?? conversation} gitDetailsRequest={gitDetailsRequest} onOpenGit={id => { setFocusedChatId(id); setGitDetailsRequest({ id }); showTool('git', true) }} chatOptions={deckConversations} pinnedIds={pinnedIds} workspaceName={activeGroup?.name} onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (tools.maximized === 'git' || (!mobile && panes(conversation.layout).some((pane) => pane.kind === tools.maximized))) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider></OpenCommandPalette.Provider>
         : <div className="start-screen">
           <div className="start-orbit"><span className="brand-mark">a<span>·</span></span><span className="orbit-symbol orbit-one"><MessageSquare size={20} /></span><span className="orbit-symbol orbit-two"><GitBranch size={20} /></span><span className="orbit-symbol orbit-three"><Terminal size={20} /></span></div>
           <p className="eyebrow">{t('LESS NOISE. MORE SPACE.', 'MENOS RUIDO. MÁS ESPACIO.')}</p><h1>{(project || activeGroup) ? t('Your next step starts here.', 'Tu siguiente paso empieza aquí.') : t('A place for your ideas.', 'Un lugar para tus ideas.')}</h1>

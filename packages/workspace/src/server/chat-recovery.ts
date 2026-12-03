@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { streamText, stepCountIs, type LanguageModel, type ModelMessage, type LanguageModelUsage } from 'ai'
+import { streamText, stepCountIs, type LanguageModel, type ModelMessage, type LanguageModelUsage, type ToolSet } from 'ai'
 import { claudeFamilyId, type ModelOptions } from '../shared/reasoning-effort.js'
-import type { workspaceTools } from './workspace-files.js'
 
 export function openAIOptions({ reasoningEffort, serviceTier }: ModelOptions = {}) {
   return { openai: { store: false, ...(reasoningEffort ? { reasoningEffort, forceReasoning: true } : {}), ...(serviceTier ? { serviceTier } : {}) } }
@@ -48,7 +47,7 @@ export async function generateWithRecovery(options: {
   modelOptions?: ModelOptions
   messages: ModelMessage[]
   system: string
-  tools: ReturnType<typeof workspaceTools> | Pick<ReturnType<typeof workspaceTools>, 'list_directory' | 'read_file'>
+  tools: ToolSet
   signal: AbortSignal
   text: (text: string) => void
   tool: (name: string) => void

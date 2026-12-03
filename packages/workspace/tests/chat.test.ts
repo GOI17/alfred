@@ -53,6 +53,7 @@ it('streams native model text, persists it, and owns the agent state on the serv
   ])
   expect(JSON.stringify((await new Store(join(root, 'data')).open()).get())).toContain('Una idea propia.')
   expect(model.doStreamCalls[0].prompt.at(-1)?.role).toBe('user')
+  expect(service.state().conversations[0].messages.at(-1)?.delivery).toBeUndefined()
   const measured = service.state().conversations[0].messages.at(-1)?.contextUsage
   expect(measured).toMatchObject({ provider: 'openai', inputTokens: 1, outputTokens: 1 })
   const savedUsage = (await new Store(join(root, 'data')).open()).get().conversations[0].messages.at(-1)!.contextUsage
@@ -63,6 +64,36 @@ it('streams native model text, persists it, and owns the agent state on the serv
   expect(records[0]).toMatchObject({ turnId: savedMessage!.id, purpose: 'response', inputTokens: 1, outputTokens: 1 })
   expect(savedMessage!.segments).toEqual([{ kind: 'result', text: 'Una idea propia.' }])
 })
+it.each(['stop', 'content-filter'] as const)('publishes an explicit delivery only on success (%s)', async reason => {
+  const delivery = { title: 'Revisar saludo', summary: 'El saludo ya es claro.', verification: 'Lectura del archivo', pending: '', files: ['hello.txt', 'hello.txt'] }
+  let step = 0
+  const model = new MockLanguageModelV4({
+    doStream: async () => ({ stream: new ReadableStream({ start(controller) {
+      if (step++ === 0) {
+        controller.enqueue({ type: 'tool-call', toolCallId: 'report', toolName: 'report_delivery', input: JSON.stringify(delivery) })
+        controller.enqueue({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage })
+      } else {
+        if (reason === 'stop') {
+          controller.enqueue({ type: 'text-start', id: 'done' })
+          controller.enqueue({ type: 'text-delta', id: 'done', delta: 'Listo para revisar.' })
+          controller.enqueue({ type: 'text-end', id: 'done' })
+        }
+        controller.enqueue({ type: 'finish', finishReason: { unified: reason, raw: reason }, usage })
+      }
+      controller.close()
+    } }) }),
+  })
+  const { service, conversation, repository, root } = await setup(model)
+  await service.chat.setPermission(conversation.id, 'read-only')
+  await service.chat.start(conversation.id, 'Revisa el saludo', 'openai')
+  await expect.poll(() => service.state().agents[conversation.id]?.status).toBe(reason === 'stop' ? 'idle' : 'error')
+  expect(model.doStreamCalls).toHaveLength(2)
+  const report = reason === 'stop' ? { ...delivery, files: ['hello.txt'], workspacePath: repository } : undefined
+  expect(service.conversation(conversation.id).messages.at(-1)?.delivery).toEqual(report)
+  expect((await new Store(join(root, 'data')).open()).conversation(conversation.id)?.messages.at(-1)?.delivery).toEqual(report)
+  expect(await readFile(join(repository, 'hello.txt'), 'utf8')).toBe('hello\n')
+})
+
 it('does not write until approval and handles multiple requested writes one at a time', async () => {
   let step = 0
   const model = new MockLanguageModelV4({

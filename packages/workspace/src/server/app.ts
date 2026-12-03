@@ -27,6 +27,7 @@ import {
   permissionModeSchema,
   providerId,
 } from '../shared/contracts.js'
+import { deliveryInbox, deliveryState } from '../shared/delegated-work.js'
 import { attachmentsSchema } from '../shared/attachments.js'
 import { authentication } from './auth.js'
 import { WorkspaceService } from './service.js'
@@ -306,6 +307,26 @@ export async function createApp(options: {
     })
     return { ok: true }
   })
+  app.put('/api/conversations/:id/deliveries/:deliveryId/review', async request => {
+    const { id, deliveryId } = z.object({ id: z.string().uuid(), deliveryId: z.string().uuid() }).parse(request.params)
+    await service.store.updateConversation(id, current => {
+      const delivery = current && deliveryState(current, deliveryId)
+      if (!current || !delivery || deliveryInbox(current).adjustments.has(deliveryId)) throw new Error('This delivery is no longer awaiting review.')
+      delivery.reviewedAt ??= new Date().toISOString()
+    })
+    service.changed()
+    return { ok: true }
+  })
+  app.post('/api/conversations/:id/deliveries/:deliveryId/adjustments', async request => {
+    const { id, deliveryId } = z.object({ id: z.string().uuid(), deliveryId: z.string().uuid() }).parse(request.params)
+    const { text, provider } = z.object({ text: z.string().trim().min(1).max(4000), provider: providerId }).parse(request.body)
+    await service.mutate(async () => {
+      if (!service.chat.requestDeliveryChanges) throw new Error('This runtime does not support delivery adjustments.')
+      await service.workspace(service.conversation(id))
+      await service.chat.requestDeliveryChanges(id, deliveryId, text, provider)
+    })
+    return { ok: true }
+  })
   app.post('/api/conversations/:id/queue/remove', async (request) => {
     const { messageId } = z.object({ messageId: z.string().uuid() }).parse(request.body)
     await service.chat.removeQueued(id(request.params), messageId)
@@ -379,6 +400,12 @@ export async function createApp(options: {
     if (!service.chat.generateCommitMessage) throw new Error('This runtime does not support commit message generation.')
     const staged = await git.diff(await service.workspace(conversation), 'staged')
     return { message: await service.chat.generateCommitMessage(conversation.id, staged.stdout, language) }
+  })
+  app.get('/api/conversations/:id/git/overview', async request => {
+    const conversation = service.conversation(id(request.params))
+    if (conversation.workspaceGroupId || service.project(conversation.projectId).kind !== 'git')
+      throw new Error('Select a Git workspace.')
+    return git.overview(await service.workspace(conversation))
   })
   app.get('/api/conversations/:id/git/totals', async request => git.changeTotals(await service.workspace(service.conversation(id(request.params)))))
   app.get('/api/conversations/:id/diff', async (request) => {

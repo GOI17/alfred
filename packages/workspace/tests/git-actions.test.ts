@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { diff, history } from '../src/server/git.js'
+import { diff, history, overview } from '../src/server/git.js'
 import { gitAction, gitDetails } from '../src/server/git-actions.js'
 import { runProcess } from '../src/shared/child-process/run-process.js'
 
@@ -27,6 +27,37 @@ describe('Git workbench actions', () => {
     await git('config', 'core.hooksPath', join(root, 'no-hooks'))
   })
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+  it('summarizes a scoped worktree including mixed and untracked changes, without changing the index', async () => {
+    const source = join(root, 'src')
+    const file = 'line\nwith [spaces].txt'
+    await mkdir(source)
+    await writeFile(join(source, file), 'original\n')
+    await writeFile(join(root, 'outside.txt'), 'original\n')
+    await commit('initial')
+    await writeFile(join(source, file), 'prepared\n')
+    await git('add', '--', 'src')
+    await writeFile(join(source, file), 'prepared\nworking\n')
+    await writeFile(join(root, 'outside.txt'), 'outside\n')
+    await writeFile(join(source, 'new.txt'), 'untracked\n')
+    const index = await readFile(join(root, '.git', 'index'))
+    expect(await overview(source)).toMatchObject({
+      branch: 'main', upstream: null, remotes: [], latestCommit: { subject: 'initial' },
+      changes: [{ path: file, status: 'MM', lines: { added: 2, removed: 1 } }, { path: 'new.txt', status: '??' }],
+    })
+    expect(await readFile(join(root, '.git', 'index'))).toEqual(index)
+  })
+
+  it('lists staged deletions with recreated files once and supports unborn branches', async () => {
+    expect(await overview(root)).toMatchObject({ branch: 'main', latestCommit: null, changes: [] })
+    await writeFile(join(root, 'restored.txt'), 'original\n')
+    await commit('initial')
+    await git('rm', '--', 'restored.txt')
+    await writeFile(join(root, 'restored.txt'), 'recreated\n')
+    expect((await overview(root)).changes).toMatchObject([{ path: 'restored.txt', status: 'D?' }])
+    expect((await diff(root, 'working', 'restored.txt')).stdout).toContain('+recreated')
+    expect((await diff(root, 'staged', 'restored.txt')).stdout).toContain('-original')
+  })
 
   it('unstages one unborn-branch file without removing working files or other index entries', async () => {
     await writeFile(join(root, 'first.txt'), 'first\n')
