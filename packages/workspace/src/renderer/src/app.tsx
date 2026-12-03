@@ -20,7 +20,7 @@ import { onOpenWorkspaceFile, openWorkspaceFile } from './open-file'
 import { Sidebar } from './sidebar'
 import { readGroups, storeGroups, type ProjectGroup } from './project-groups'
 import { WorktreePicker } from './worktree-picker'
-import { PanelLayout, type ToolKind, type ToolVisibility } from './panel-layout'
+import { PanelLayout, type RenderGitTool, type ToolKind, type ToolVisibility } from './panel-layout'
 import { useProjectSelection } from './use-project-selection'
 import { useSpaceMemory } from './use-space-memory'
 import { useUI } from './ui-preferences'
@@ -36,7 +36,8 @@ const SettingsDialog = lazy(() => import('./project-dialogs').then(module => ({ 
 const FileSearch = lazy(() => import('./file-search'))
 const FileViewer = lazy(() => import('./file-viewer'))
 
-export function App() {
+// The isolated design fixture may supply a replacement for one conversation's Git dock.
+export function App({ gitPreview }: { gitPreview?: { conversationId: string; label: string; render: RenderGitTool } } = {}) {
   const { t } = useUI()
   const { state, authenticated, connected, refresh } = useWorkspace()
   const pwa = useWebappInstall(authenticated === true)
@@ -181,7 +182,8 @@ export function App() {
   const prShown = !!pr && openPr === pr.url
   const conversation = state?.conversations.find((item) => item.id === conversationId && inCanvas(item)) || (activeGroup ? state?.conversations.find(inCanvas) : undefined)
   const canvasChatId = conversation?.id || ''
-  const [toolStates, setToolStates] = useState<Record<string, { visible: ToolVisibility; maximized: ToolKind | null }>>({})
+  const activeGitPreview = gitPreview?.conversationId === canvasChatId ? gitPreview : undefined
+  const [toolStates, setToolStates] = useState<Record<string, { visible: ToolVisibility; maximized: ToolKind | null }>>(() => gitPreview ? { [gitPreview.conversationId]: { visible: { terminal: false, browser: false, git: true }, maximized: null } } : {})
   const tools = toolStates[canvasChatId] || { visible: { terminal: false, browser: false, git: false }, maximized: null }
   useEffect(() => onOpenWorkspaceFile(request => {
     if (!state?.conversations.some(item => item.id === request.conversationId)) return
@@ -337,7 +339,7 @@ export function App() {
   }
   function toolButton(kind: ToolKind) {
     if (!conversation || (mobile && kind !== 'git')) return null
-    const label = kind === 'terminal' ? 'Terminal' : kind === 'browser' ? t('Browser', 'Navegador') : 'Git'
+    const label = kind === 'terminal' ? 'Terminal' : kind === 'browser' ? t('Browser', 'Navegador') : activeGitPreview?.label ?? 'Git'
     const Icon = kind === 'terminal' ? Terminal : kind === 'browser' ? Globe : GitBranch
     const exists = panes(conversation.layout).some((pane) => pane.kind === kind)
     const shown = exists && tools.visible[kind]
@@ -507,7 +509,7 @@ export function App() {
       {!connected && <div className="connection-banner" role="status">{t('Disconnected from the server. Agent status cannot be verified.', 'Desconectado del servidor. No se puede verificar el estado del agente.')}</div>}
       <div className="workspace-content-row">
       <div className="workspace-content-main">
-      {conversation ? <OpenCommandPalette.Provider value={openCommandPalette}><ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout chatOptions={deckConversations} pinnedIds={pinnedIds} workspaceName={activeGroup?.name} onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (!mobile || tools.maximized === 'git') && panes(conversation.layout).some((pane) => pane.kind === tools.maximized) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider></OpenCommandPalette.Provider>
+      {conversation ? <OpenCommandPalette.Provider value={openCommandPalette}><ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout renderGit={activeGitPreview?.render} gitLabel={activeGitPreview?.label} chatOptions={deckConversations} pinnedIds={pinnedIds} workspaceName={activeGroup?.name} onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (!mobile || tools.maximized === 'git') && panes(conversation.layout).some((pane) => pane.kind === tools.maximized) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider></OpenCommandPalette.Provider>
         : <div className="start-screen">
           <div className="start-orbit"><span className="brand-mark">a<span>·</span></span><span className="orbit-symbol orbit-one"><MessageSquare size={20} /></span><span className="orbit-symbol orbit-two"><GitBranch size={20} /></span><span className="orbit-symbol orbit-three"><Terminal size={20} /></span></div>
           <p className="eyebrow">{t('LESS NOISE. MORE SPACE.', 'MENOS RUIDO. MÁS ESPACIO.')}</p><h1>{(project || activeGroup) ? t('Your next step starts here.', 'Tu siguiente paso empieza aquí.') : t('A place for your ideas.', 'Un lugar para tus ideas.')}</h1>

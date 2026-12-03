@@ -1,4 +1,4 @@
-import { lazy, Suspense, type Dispatch, type SetStateAction } from 'react'
+import { lazy, Suspense, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { MessageSquare, Terminal, Globe, GitBranch, Maximize2, Minimize2, Plus, X, Minus, ChevronUp } from './components/ui/icon'
 import type { Conversation, Layout, Pane, PublicState } from '../../shared/contracts'
 import { panes } from '../../shared/contracts'
@@ -11,6 +11,7 @@ const BrowserPanel = lazy(() => import('./browser-panel').then((module) => ({ de
 const GitPanel = lazy(() => import('./git-panel').then((module) => ({ default: module.GitPanel })))
 export type ToolKind = Exclude<Pane['kind'], 'chat'>
 export type ToolVisibility = Record<ToolKind, boolean>
+export type RenderGitTool = (props: { conversationId: string; active: boolean }) => ReactNode
 export const paneLabels = { chat: 'Conversation', terminal: 'Terminal', browser: 'Browser', git: 'Git' }
 export const paneIcons = { chat: MessageSquare, terminal: Terminal, browser: Globe, git: GitBranch }
 export function replaceNode(layout: Layout, id: string, replacement: Layout): Layout {
@@ -24,7 +25,7 @@ export function removePane(layout: Layout, id: string): Layout {
   if (layout.children[1].id === id) return layout.children[0]
   return { ...layout, children: [removePane(layout.children[0], id), removePane(layout.children[1], id)] }
 }
-export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveChatChange, floatingIds, setFloatingIds, mobile, conversation, state, active, setActive, update, settings, visible, toggle, maximized, maximize, addTerminal, busy }: {
+export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveChatChange, floatingIds, setFloatingIds, mobile, conversation, state, active, setActive, update, settings, visible, toggle, maximized, maximize, addTerminal, busy, renderGit, gitLabel }: {
   chatOptions: Conversation[]
   pinnedIds: ReadonlySet<string>
   workspaceName?: string
@@ -44,29 +45,33 @@ export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveCha
   maximize: (kind: ToolKind) => void
   addTerminal: () => void
   busy: boolean
+  renderGit?: RenderGitTool
+  gitLabel?: string
 }) {
   const leaves = panes(conversation.layout).filter((pane) => !mobile || pane.kind === 'chat' || pane.kind === 'git')
   const terminals = leaves.filter((pane) => pane.kind === 'terminal')
   const selectedTerminal = terminals.find((pane) => pane.id === active)?.id || terminals[0]?.id
   const terminalMinimized = !visible.terminal
   function content(pane: Pane) {
+    const gitProps = { conversationId: conversation.id, active: visible.git && (maximized === null || maximized === 'git') && (leaves.find((item) => item.kind === 'git' && item.id === active) || leaves.find((item) => item.kind === 'git'))?.id === pane.id }
     return <Suspense fallback={<p className="muted">Opening tool…</p>}>
       {pane.kind === 'chat' ? <ChatStudio chatOptions={chatOptions} pinnedIds={pinnedIds} workspaceName={workspaceName} onOpenGit={!conversation.workspaceGroupId && !busy && (leaves.some((item) => item.kind === 'git') || leaves.length < 8) && state.projects.find((project) => project.id === conversation.projectId)?.kind === 'git' ? () => { if (!visible.git) toggle('git') } : undefined} onActiveChatChange={onActiveChatChange} floatingIds={floatingIds} setFloatingIds={setFloatingIds} conversation={conversation} state={state} agent={state.agents[conversation.id]} settings={settings} />
         : pane.kind === 'terminal' ? <TerminalPanel conversationId={conversation.id} paneId={pane.id} />
         : pane.kind === 'browser' ? <BrowserPanel endpoint={`/conversations/${conversation.id}/browser/${pane.id}`} active={visible.browser && (maximized === null || maximized === 'browser') && (leaves.find((item) => item.kind === 'browser' && item.id === active) || leaves.find((item) => item.kind === 'browser'))?.id === pane.id} />
-        : <GitPanel conversationId={conversation.id} active={visible.git && (maximized === null || maximized === 'git') && (leaves.find((item) => item.kind === 'git' && item.id === active) || leaves.find((item) => item.kind === 'git'))?.id === pane.id} />}
+        : (renderGit ? renderGit(gitProps) : <GitPanel {...gitProps} />)}
     </Suspense>
   }
+  const label = (kind: ToolKind) => kind === 'git' && gitLabel ? gitLabel : paneLabels[kind]
   function controls(kind: ToolKind) {
     const minimized = kind === 'terminal' && terminalMinimized
     return <div className="tool-dock-actions">
-      <Button variant="ghost" size="icon" aria-label={`${maximized === kind ? 'Restore' : 'Maximize'} ${paneLabels[kind]}`} aria-pressed={maximized === kind} onClick={() => {
+      <Button variant="ghost" size="icon" aria-label={`${maximized === kind ? 'Restore' : 'Maximize'} ${label(kind)}`} aria-pressed={maximized === kind} onClick={() => {
         if (minimized) toggle(kind)
         maximize(kind)
       }}>
         {maximized === kind ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
       </Button>
-      <Button variant="ghost" size="icon" aria-label={kind === 'terminal' ? (minimized ? 'Expand Terminal' : 'Minimize Terminal') : `Hide ${paneLabels[kind]}`} aria-expanded={kind === 'terminal' ? !minimized : undefined} onClick={() => toggle(kind)}>
+      <Button variant="ghost" size="icon" aria-label={kind === 'terminal' ? (minimized ? 'Expand Terminal' : 'Minimize Terminal') : `Hide ${label(kind)}`} aria-expanded={kind === 'terminal' ? !minimized : undefined} onClick={() => toggle(kind)}>
         {minimized ? <ChevronUp size={15} /> : <Minus size={15} />}
       </Button>
     </div>
@@ -79,10 +84,10 @@ export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveCha
       {(['browser', 'git'] as const).map((kind) => {
         const toolPanes = leaves.filter((pane) => pane.kind === kind)
         if (!toolPanes.length) return null
-        return <section key={kind} className="tool-side-dock" aria-label={paneLabels[kind]} hidden={!visible[kind] || (maximized !== null && maximized !== kind)}>
-          <div className="tool-dock-heading"><span>{paneLabels[kind]}</span>{controls(kind)}</div>
-          {toolPanes.length > 1 && <div className="tool-tabs" aria-label={`Sessions for ${paneLabels[kind]}`}>
-            {toolPanes.map((pane, index) => <button key={pane.id} onClick={() => setActive(pane.id)} aria-pressed={(toolPanes.find((item) => item.id === active) || toolPanes[0]).id === pane.id}>{paneLabels[kind]} {index + 1}</button>)}
+        return <section key={kind} className="tool-side-dock" aria-label={label(kind)} hidden={!visible[kind] || (maximized !== null && maximized !== kind)}>
+          <div className="tool-dock-heading"><span>{label(kind)}</span>{controls(kind)}</div>
+          {toolPanes.length > 1 && <div className="tool-tabs" aria-label={`Sessions for ${label(kind)}`}>
+            {toolPanes.map((pane, index) => <button key={pane.id} onClick={() => setActive(pane.id)} aria-pressed={(toolPanes.find((item) => item.id === active) || toolPanes[0]).id === pane.id}>{label(kind)} {index + 1}</button>)}
           </div>}
           {toolPanes.map((pane) => <div key={pane.id} className="pane-content tool-session" data-pane-id={pane.id} hidden={(toolPanes.find((item) => item.id === active) || toolPanes[0]).id !== pane.id}>{content(pane)}</div>)}
         </section>
