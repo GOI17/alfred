@@ -1,3 +1,13 @@
+/* The prompt and its controls share one frame. Other controls keep their
+   own focus indicators instead of also highlighting the whole composer. */
+.chat-panel .composer:has(.composer-input > .textarea:focus) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.chat-panel .composer .composer-input > .textarea:focus {
+  outline: none;
+}
+
 /* Consumer overrides: preserve readable labels at any panel width. */
 .chat-panel .composer .composer-footer {
   display: grid;

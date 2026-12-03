@@ -20,6 +20,7 @@ import { SubagentsPanel } from './subagents-panel'
 import { MessageList } from './chat-messages'
 import { MessageNavigation } from './message-navigation'
 import { ChatQuotes } from './quote-selection'
+import { joinChatDraft, splitChatDraft } from './chat-quotes'
 import { ContextPermissions } from './context-permissions'
 import { useUI } from './ui-preferences'
 import { useChatReading } from './use-chat-reading'
@@ -35,7 +36,10 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
   const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false)
   const { t, replyVoice } = useUI()
   const [text, setText] = useState(() => { try { return sessionStorage.getItem(`alfred.draft.${conversation.id}`) || '' } catch { return '' } })
-  const dictation = useDictation(words => setText(current => current + (current && !/\s$/.test(current) ? ' ' : '') + words))
+  const dictation = useDictation(words => setText(current => {
+    const { text, quotes } = splitChatDraft(current)
+    return joinChatDraft(text + (text && !/\s$/.test(text) ? ' ' : '') + words, quotes)
+  }))
   const [voice, setVoice] = useState(false)
   const dictationLabel = dictation.active ? t('Stop dictation', 'Detener dictado') : t('Dictate prompt', 'Dictar prompt')
   const [provider, setProvider] = useState<ProviderId>(conversation.lastProvider || state.providers[0]?.id || 'openai')
@@ -234,8 +238,14 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         <ArrowDown size={18} aria-hidden="true" />
       </Button>}
       <ChatQuotes scroller={scroller} disabled={sending} onNavigate={stopFollowing} onAdd={(quote) => {
-        setText(current => `${current}${current.trim() ? '\n\n' : ''}${quote}\n\n`)
-        composer.current?.querySelector('textarea')?.focus({ preventScroll: true })
+        // Commit the quote layout before focusing, but stay in the user's
+        // click/tap so mobile browsers can bring up the keyboard.
+        flushSync(() => setText(current => current ? `${current}\n\n${quote}` : quote))
+        const input = composer.current?.querySelector('textarea')
+        if (input) {
+          input.focus()
+          input.setSelectionRange(input.value.length, input.value.length)
+        }
       }} />
       <MessageNavigation messages={conversation.messages} scroller={scroller} content={messageContent} onNavigate={stopFollowing} onLatest={resumeFollowing} />
     </div>
@@ -257,10 +267,15 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
       </Dialog>
       {(!!queue.length || (!recovery && conversation.queuePaused)) && <section className="message-queue" aria-label={t('Queued messages', 'Mensajes en cola')}>
         <div className="message-queue-heading"><span role="status">{conversation.queuePaused ? t('Queue paused', 'Cola pausada') : t('Queued', 'En cola')} · {queue.length}</span>{!busy && !recovery && <Button type="button" variant="secondary" size="small" disabled={queueAction || sending} onClick={() => void resumeQueue()}>{t('Resume queue', 'Reanudar cola')}</Button>}</div>
-        {!!queue.length && <ol>{queue.map((item) => <li key={item.id}>
-          <span title={item.text || item.attachments.map((file) => file.name).join(', ')}>{item.text || item.attachments.map((file) => file.name).join(', ')}{item.text && item.attachments.length > 0 ? ` · ${item.attachments.length} ${t('attachment(s)', 'adjunto(s)')}` : ''}</span>
-          <Button type="button" variant="secondary" size="icon" aria-label={`${t('Remove from queue', 'Quitar de la cola')}: ${(item.text || item.attachments[0]?.name || t('Message', 'Mensaje')).slice(0, 80)}`} disabled={queueAction || sending} onClick={() => void act('queue/remove', { messageId: item.id })}><X size={14} /></Button>
-        </li>)}</ol>}
+        {!!queue.length && <ol>{queue.map((item) => {
+          const { text, quotes } = splitChatDraft(item.text)
+          const preview = text.trim() || quotes.map(({ quote }) => `“${quote.text}”`).join(' · ')
+          const label = preview || item.attachments.map((file) => file.name).join(', ')
+          return <li key={item.id}>
+            <span title={label}>{label}{preview && item.attachments.length > 0 ? ` · ${item.attachments.length} ${t('attachment(s)', 'adjunto(s)')}` : ''}</span>
+            <Button type="button" variant="secondary" size="icon" aria-label={`${t('Remove from queue', 'Quitar de la cola')}: ${(preview || item.attachments[0]?.name || t('Message', 'Mensaje')).slice(0, 80)}`} disabled={queueAction || sending} onClick={() => void act('queue/remove', { messageId: item.id })}><X size={14} /></Button>
+          </li>
+        })}</ol>}
       </section>}
       {voice && <VoiceSession conversation={conversation} provider={provider} agent={agent} engine={dictation.mode} onClose={() => setVoice(false)} />}
       <form style={voice ? { display: 'none' } : undefined} ref={composer} className={`composer${dragging ? ' composer-dragging' : ''}`}

@@ -44,6 +44,22 @@ function DetachedChat({ id }: { id: string }) {
   </main></NotificationPreferences></CodexHistoryPreferences>
 }
 
+// Match the installed web app's title bar to the frame after Atlaskit applies
+// either a saved preference or a change in the system appearance.
+const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+if (themeColor) {
+  const html = document.documentElement
+  const syncThemeColor = () => {
+    const frame = getComputedStyle(html).getPropertyValue('--alfred-frame').trim()
+    if (frame && themeColor.content !== frame) themeColor.content = frame
+  }
+  new MutationObserver(syncThemeColor).observe(html, {
+    attributes: true,
+    attributeFilter: ['data-color-mode'],
+  })
+  syncThemeColor()
+}
+
 const root = document.getElementById('root')
 if (!root) throw new Error('Alfred root container was not found.')
 const detachedId = new URLSearchParams(window.location.search).get('chatWindow')
