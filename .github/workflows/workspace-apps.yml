@@ -1,0 +1,170 @@
+name: Workspace app previews
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packages/workspace/**'
+      - 'packaging/runtime/package*.json'
+      - 'scripts/*workspace*.mjs'
+      - '.github/workflows/workspace-apps.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build the Workspace web UI and server with locked dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/workspace-deps"
+          cp packaging/runtime/package{,-lock}.json "$RUNNER_TEMP/workspace-deps/"
+          npm ci --prefix "$RUNNER_TEMP/workspace-deps" --include=dev --ignore-scripts --no-audit --no-fund
+          if [ "$RUNNER_OS" = Windows ]; then
+            node -e 'const fs = require("node:fs"); fs.symlinkSync(require("node:path").join(process.env.RUNNER_TEMP,"workspace-deps","node_modules"), "packages/workspace/node_modules", "junction")'
+          fi
+          node scripts/build-workspace.mjs --dependencies "$RUNNER_TEMP/workspace-deps/node_modules"
+      - name: Build the Linux PTY on the target platform
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fakeroot desktop-file-utils xvfb xauth
+          node scripts/build-workspace-native.mjs \
+            --dependencies "$RUNNER_TEMP/workspace-deps/node_modules" \
+            --source-revision "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/workspace-pty"
+      - name: Package and test the bundled runtime
+        working-directory: packages/workspace/native/desktop
+        run: |
+          npm prune --prefix "$RUNNER_TEMP/workspace-deps" --omit=dev --ignore-scripts --no-audit --no-fund
+          curl --fail --location --max-time 60 --output "$RUNNER_TEMP/NODE-LICENSE" "https://raw.githubusercontent.com/nodejs/node/$(node -v)/LICENSE"
+          args=(--dependencies "$RUNNER_TEMP/workspace-deps/node_modules" --node-license "$RUNNER_TEMP/NODE-LICENSE")
+          if [ "$RUNNER_OS" = Linux ]; then args+=(--pty "$RUNNER_TEMP/workspace-pty/linux-$(node -p process.arch)/pty.node"); fi
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          node stage.mjs "${args[@]}"
+          npm test
+          npm run dist
+      - name: Verify the packaged window
+        working-directory: packages/workspace/native/desktop
+        run: |
+          case "$RUNNER_OS" in
+            macOS)
+              exe=$(find out -path '*/Contents/MacOS/Alfred Workspace' -type f | head -1)
+              test -n "$exe"
+              codesign --verify --deep --strict "${exe%/Contents/MacOS/*}"
+              ;;
+            Windows) exe=$(find out -path '*unpacked/Alfred Workspace.exe' -type f | head -1) ;;
+            Linux) exe=$(find out -path '*unpacked/alfred-workspace-desktop' -type f | head -1) ;;
+          esac
+          export NODE_PATH="$RUNNER_TEMP/workspace-deps/node_modules"
+          test -n "$exe"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node tests/window.cjs "$exe"
+          else
+            node tests/window.cjs "$exe"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-desktop-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          path: |
+            packages/workspace/native/desktop/out/*.dmg
+            packages/workspace/native/desktop/out/*-mac.zip
+            packages/workspace/native/desktop/out/*.AppImage
+            packages/workspace/native/desktop/out/*.deb
+            packages/workspace/native/desktop/out/*.exe
+
+  mobile-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/workspace/native/mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test && npm run build
+      - run: npm exec -- playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/workspace/native/mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run sync -- android
+      - run: cd android && ./gradlew --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-android-debug
+          path: packages/workspace/native/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/workspace/native/mobile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run sync -- ios
+      - name: Build an iOS Simulator app (no provisioning needed)
+        run: |
+          xcodebuild -scmProvider system -project ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/workspace-ios" CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --keepParent "$RUNNER_TEMP/workspace-ios/Build/Products/Debug-iphonesimulator/App.app" "$RUNNER_TEMP/Alfred-Workspace-iOS-Simulator.zip"
+      - name: Boot a simulator and launch the packaged app
+        run: |
+          udid=$(xcrun simctl list devices available -j | node -e 'const input = JSON.parse(require("node:fs").readFileSync(0, "utf8")); const phones = Object.values(input.devices).flat().filter(device => device.isAvailable && device.name.startsWith("iPhone")); if (!phones.length) process.exit(1); process.stdout.write(phones[0].udid)')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$RUNNER_TEMP/workspace-ios/Build/Products/Debug-iphonesimulator/App.app"
+          xcrun simctl launch "$udid" org.alfredlabs.workspace.mobile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-ios-simulator-${{ runner.arch }}
+          path: ${{ runner.temp }}/Alfred-Workspace-iOS-Simulator.zip
+          if-no-files-found: error

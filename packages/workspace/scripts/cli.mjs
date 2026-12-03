@@ -189,7 +189,7 @@ async function listenControl(control, endpoint) {
   }
 }
 
-async function runDaemon(options, args, foreground = false) {
+async function runDaemon(options, args, foreground = false, desktop) {
   const { startWorkspace, validateWorkspaceOptions } = await import(entrypoint.href)
   await validateWorkspaceOptions({ env: options, args })
   const { endpoint, controlFile } = await daemonEndpoint(options, true)
@@ -253,10 +253,19 @@ async function runDaemon(options, args, foreground = false) {
         throw error
       }
     } else await chmod(endpoint, 0o600)
-    workspace = await startWorkspace({ env: options, args, allowAccessToken: foreground })
+    workspace = await startWorkspace({ env: options, args, allowAccessToken: foreground && !desktop,
+      pickFolder: desktop?.pickFolder, persistSessions: desktop ? false : undefined })
     // The server's own signal handler closes its resources; also close control.
     process.once('SIGTERM', () => control.close())
     process.once('SIGINT', () => control.close())
+    if (desktop) {
+      const close = async () => {
+        if (stopping) return
+        stopping = true
+        try { await workspace.stop() } finally { control.close() }
+      }
+      return { origin: workspace.address, issueCode: () => workspace.issueConnectionCode(workspace.address), close }
+    }
     if (!foreground) {
       process.send?.({ ready: true, address: workspace.address })
       process.disconnect?.()
@@ -303,6 +312,15 @@ async function launch(options, args, directory) {
     child.once('exit', exited)
     child.on('message', ready)
   })
+}
+
+/** Desktop owns a private, local daemon but shares the CLI data-directory lock. */
+export function startDesktopDaemon(env, pickFolder) {
+  return runDaemon({
+    HOME: env.HOME, USERPROFILE: env.USERPROFILE,
+    ALFRED_WORKSPACE_DATA_DIR: env.ALFRED_WORKSPACE_DATA_DIR || env.ALFRED_DATA_DIR,
+    ALFRED_WORKSPACE_HOST: '127.0.0.1', ALFRED_WORKSPACE_PORT: '0',
+  }, [], true, { pickFolder })
 }
 
 /** Product composition and the standalone binary use the same lazy entrypoint. */

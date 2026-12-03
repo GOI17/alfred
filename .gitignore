@@ -35,3 +35,10 @@ ffi_otui_*.log
 # Memory server working files
 direct-test.sqlite
 test-registry.sqlite
+
+# Native Workspace local build outputs
+/.native-build/
+/packages/workspace/native/desktop/stage/
+/packages/workspace/native/desktop/out/
+/packages/workspace/native/mobile/playwright-report/
+/packages/workspace/native/mobile/test-results/

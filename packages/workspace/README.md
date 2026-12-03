@@ -2,6 +2,10 @@
 
 Un espacio propio para proyectos, conversaciones y herramientas. Aplicación web local, construida desde cero: la computadora ejecuta el servidor y el teléfono se conecta al mismo espacio.
 
+## Apps nativas (vista previa)
+
+[Instalación, compilación y pruebas de escritorio y móvil](native/README.md). La app móvil autónoma no reemplaza la conexión remota de la webapp actual.
+
 ## Empezar
 
 Workspace es un paquete independiente de Alfred. No requiere Memory ni Agent Harness y no los inicia ni conecta automáticamente. Una instalación del producto que incluya Workspace ofrece ambas entradas:

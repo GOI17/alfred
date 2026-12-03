@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Alfred Workspace</string>
+    <string name="title_activity_main">Alfred Workspace</string>
+    <string name="package_name">org.alfredlabs.workspace.mobile</string>
+    <string name="custom_url_scheme">org.alfredlabs.workspace.mobile</string>
+</resources>

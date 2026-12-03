@@ -1,0 +1,21 @@
+:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;color:#e7eef6;background:#10141a}
+*{box-sizing:border-box}
+body{margin:0}
+main{width:min(100%,740px);margin:auto;padding:calc(24px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+h1{margin:0;font-size:clamp(28px,7vw,44px);letter-spacing:-.04em} h2{font-size:1.2rem;margin:0}
+p{overflow-wrap:anywhere}
+.eyebrow{color:#83d8ce;font-size:.75rem;font-weight:750;letter-spacing:.12em;margin:0}
+.subtitle,.hint,small{color:#aab9ca}.subtitle{margin:6px 0 22px}.hint{font-size:.875rem}
+.card{border:1px solid #344153;border-radius:16px;background:#191f29;padding:14px;margin:12px 0;min-width:0}
+label{display:block;min-width:0;margin-bottom:10px;font-weight:600}
+input:not([type=checkbox]),textarea,select{display:block;width:100%;border:1px solid #526174;border-radius:8px;background:#10141a;color:inherit;padding:8px;min-height:44px;margin-top:4px;font:inherit}
+textarea{resize:vertical}.editor,pre{font-family:ui-monospace,monospace}
+button{min-height:44px;color:#f3f8fb;background:#27384a;border:1px solid #526174;border-radius:8px;padding:8px 13px;font:inherit;font-weight:650;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}button[aria-pressed=true]{color:#081a19;background:#8ee0d5;border-color:#8ee0d5}
+:focus-visible{outline:2px solid #8ee0d5;outline-offset:2px}
+.row{display:flex;align-items:end;gap:8px;margin-bottom:10px}.row label{flex:1;margin:0}
+nav,.actions{display:flex;flex-wrap:wrap;gap:8px}nav button{flex:1}
+.checkbox{display:flex;align-items:center;gap:8px;min-height:44px}.checkbox input{width:20px;height:20px;flex:none;accent-color:#8ee0d5}
+.message{background:#131a23;border:1px solid #334051;border-radius:10px;padding:12px;margin-bottom:10px}.message.user{border-left:3px solid #8ee0d5}.message p{white-space:pre-wrap}
+summary{cursor:pointer;overflow-wrap:anywhere;padding:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#10141a;padding:8px;border-radius:8px;max-height:360px;overflow:auto}
+.add{color:#a1f1bb;background:#14352a}.remove{color:#ffb6ba;background:#461f27}.error{color:#ffb6ba}
