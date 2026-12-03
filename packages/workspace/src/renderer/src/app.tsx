@@ -5,6 +5,7 @@ import CommandPalette, { type WorkspaceCommand } from './command-palette'
 import { OpenCommandPalette, workspaceCommands } from './command-registry'
 import { ChatHeaderTarget } from './chat-deck'
 import { PullRequestPanel, useActivePullRequest } from './pull-request-panel'
+import { CodexHistoryPreferences } from './codex-history-preferences'
 import { NotificationPreferences } from './notification-preferences'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Search, Files, GitPullRequest, RefreshCw, ArrowUpRight, Folder, GitBranch, Globe, Ellipsis, Menu, MessageSquare, Plus, Smartphone, Terminal, Columns2, Sparkles, PanelLeftClose, PanelLeftOpen } from './components/ui/icon'
@@ -448,7 +449,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
         </div>
         {canConnectPhone && <div className={mobile ? undefined : "right-sidebar-phone"}><Button variant="ghost" size={mobile ? "action-row" : "icon"} onClick={() => setDialog('phone')} aria-label={phoneLabel} title={phoneLabel} aria-haspopup="dialog" data-connected={tunnel?.state === 'connected'}><Smartphone size={18} />{mobile && phoneLabel}</Button></div>}
       </aside>
-  return <NotificationPreferences><div className="app-shell" data-sidebar-collapsed={sidebarCollapsed}>
+  return <CodexHistoryPreferences><NotificationPreferences><div className="app-shell" data-sidebar-collapsed={sidebarCollapsed}>
     <div id="workspace-sidebar" className="workspace-sidebar-container" data-preview-suppressed={sidebarPreviewSuppressed} onPointerEnter={() => setSidebarPreviewSuppressed(false)} onPointerLeave={() => setSidebarPreviewSuppressed(false)}>
       <Sidebar state={state} pinnedIds={pinnedIds} togglePin={togglePin} projectGroups={projectGroups} activeGroup={activeGroup} saveGroup={saveGroup} selectGroup={(id) => { const group = projectGroups.find((item) => item.id === id); if (group) selectGroup(group) }} inScope={inScope} isProjectChat={isProjectChat} canAddConversation={canAddConversation} project={project} conversation={floatingIds.length ? headerConversation : conversation} workspacePath={workspacePath} connected={connected} mobileOpen={mobileOpen}
         close={() => setMobileOpen(false)} selectProject={selectSpace}
@@ -534,5 +535,5 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
       <div className="dialog-actions"><Button cancelAction variant="secondary" disabled={busy} onClick={() => setTreeFailure(undefined)}>{t('Close', 'Cerrar')}</Button><Button confirmOnFocus disabled={busy || !connected} onClick={() => void repairWorktree()}>fix it with AI</Button></div>
     </Dialog>}
     {confirmation && <Dialog open onClose={() => setConfirmation(undefined)} title={confirmation.title} description={confirmation.description}><div className="dialog-actions"><Button cancelAction variant="secondary" onClick={() => setConfirmation(undefined)}>{t('Cancel', 'Cancelar')}</Button><Button defaultAction variant="danger" disabled={busy} onClick={() => void execute(async () => { await confirmation.perform(); setConfirmation(undefined) })}>{busy ? t('Deleting…', 'Eliminando…') : t('Confirm deletion', 'Confirmar eliminación')}</Button></div></Dialog>}
-  </div></NotificationPreferences>
+  </div></NotificationPreferences></CodexHistoryPreferences>
 }

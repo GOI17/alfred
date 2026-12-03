@@ -7,6 +7,7 @@ import { copilotRoutes } from './copilot.js'
 import { revealFileRoutes } from './reveal-file.js'
 import { subagentRoutes } from './subagents.js'
 import { harnessRoutes } from './harness-routes.js'
+import { codexHistoryRoutes } from './codex-history-routes.js'
 import { HarnessRegistry } from './harness-runtime.js'
 import type { HarnessEnvironment } from './harness-discovery.js'
 import { viewerDirectory, viewerFile } from './file-viewer.js'
@@ -69,6 +70,7 @@ export async function createApp(options: {
     return provider ? service.vault.decrypt(provider.encryptedKey) : process.env.OPENAI_API_KEY
   })
   subagentRoutes(app, service)
+  codexHistoryRoutes(app, options.directory, () => service.store.get().projects, options.harnessEnvironment)
   if (service.adapter.legacyBindings) harnessRoutes(app, service, harnesses)
   app.get('/api/runtime', async () => service.adapter.describe())
   await notificationRoutes(app, service)

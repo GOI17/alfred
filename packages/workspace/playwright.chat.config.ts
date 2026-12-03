@@ -15,6 +15,7 @@ export default defineConfig({
     'git-live.spec.ts',
     'device-connection.spec.ts',
     'harnesses.spec.ts',
+    'codex-history.spec.ts',
   ],
   workers: 1,
   timeout: 30_000,

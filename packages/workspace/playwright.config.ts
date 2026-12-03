@@ -19,6 +19,7 @@ export default defineConfig({
     'device-connection',
     'desktop-pairing',
     'harnesses',
+    'codex-history',
   ].map((name) => `**/${name}.spec.ts`),
   workers: 1,
   timeout: 30_000,

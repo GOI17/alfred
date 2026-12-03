@@ -9,6 +9,8 @@ import { hasUnseenCompletion } from './agent-completion'
 import { WorkspaceAgentSummary } from './workspace-agent-summary'
 import { useUI } from './ui-preferences'
 import { SidebarResizer } from './sidebar-resizer'
+import { CodexHistorySidebar } from './codex-history-sidebar'
+import { useCodexHistoryPreferences } from './codex-history-preferences'
 import './assets/spaces.css'
 
 const spaceColors = ['#203e30', '#253b59', '#50334f', '#51402c', '#29494c']
@@ -82,6 +84,7 @@ export function Sidebar({ state, project, conversation, workspacePath, connected
     const age = today - calendarDay(time)
     groups[pinnedIds.has(item.id) ? 0 : age <= 0 ? 1 : age === 1 ? 2 : age < 7 ? 3 : 4].items.push(item)
   })
+  const { enabled: codexHistoryEnabled } = useCodexHistoryPreferences()
   function historyStatus(chat: Conversation) {
     const current = state.agents[chat.id]?.status || 'idle'
     if (current === 'idle' && !hasUnseenCompletion(chat)) return null
@@ -126,6 +129,7 @@ export function Sidebar({ state, project, conversation, workspacePath, connected
             {!conversations.length && <p className="sidebar-empty">{!activeGroup && pinnedConversations.length ? t('No conversations in this worktree yet.', 'Todavía no hay conversaciones en este worktree.') : t('No conversations yet.', 'Todavía no hay conversaciones.')}</p>}
           </nav>
         </> : <button className="project-item" onClick={addSpace}><Folder size={18} /><span>{t('Your first space', 'Tu primer espacio')}</span></button>}
+        {codexHistoryEnabled && <CodexHistorySidebar projects={state.projects} />}
       </div>
       {!connected && <p className="sidebar-connection" role="status">{t('Reconnecting…', 'Reconectando…')}</p>}
       <ProjectGroups groups={projectGroups} active={activeGroup} selectGroup={selectGroup} saveGroup={saveGroup} choosingSpace={choosingSpace} closeChooser={closeChooser} addProject={addProject} addSpace={addSpace} projects={state.projects} current={project?.id} selectProject={selectProject} renderProject={(item, active, open) => (
