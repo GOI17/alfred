@@ -7,6 +7,7 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   testIgnore: [
     'chat-lab',
+    'workspace-browser',
     'react-grab', // Only available in the development chat lab
     'ui-primitives',
     'workspace-search', // Vite fixture served by playwright.ui.config.ts

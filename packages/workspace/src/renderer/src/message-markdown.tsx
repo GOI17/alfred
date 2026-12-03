@@ -5,6 +5,8 @@ import rehypeHighlight from 'rehype-highlight'
 import { openWorkspaceFile } from './open-file'
 import { useUI } from './ui-preferences'
 import { localFilePath } from './local-file-path'
+import { ChatWebLink } from './chat-web-link'
+import { workspaceBrowserUrl } from '../../shared/contracts'
 import { QUOTE_PREFIX } from './chat-quotes'
 import './assets/markdown.css'
 
@@ -33,7 +35,11 @@ function FileLink({ href, children, conversationId }: { href?: string; children?
   const { t } = useUI()
   if (href?.startsWith(QUOTE_PREFIX)) return <a href={href}>{children}</a>
   const path = localFilePath(href || '')
-  if (!path) return <a href={href} target="_blank" rel="noreferrer">{children}</a>
+  if (!path) {
+    if (conversationId && href && workspaceBrowserUrl.safeParse(href).success)
+      return <ChatWebLink href={href} conversationId={conversationId}>{children}</ChatWebLink>
+    return <a href={href} target="_blank" rel="noreferrer">{children}</a>
+  }
   if (!conversationId) return <span title={path}>{children}</span>
   return <button type="button" title={`${t('Open in Files', 'Abrir en Archivos')}: ${path}`} onClick={() => openWorkspaceFile(conversationId, path)} style={{ display: 'inline', padding: 0, minHeight: 0, border: 0, borderRadius: 0, background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'inherit', textDecoration: 'underline', textUnderlineOffset: '3px', cursor: 'pointer', overflowWrap: 'anywhere' }}>{children}</button>
 }

@@ -137,14 +137,24 @@ export interface Worktree { path: string; branch: string; main: boolean; locked:
 export interface AgentState {
   status: 'idle' | 'running' | 'waiting' | 'error'
   detail?: string
-  approval?: { id: string; path: string; content: string }
+  approval?: { id: string; path: string; content: string; kind?: 'browser' }
   recovery?: { reason: 'unknown-tool-outcome'; attemptId: string }
 }
 export type QueueResumeResult =
   | { ok: true; status: 'started' | 'pending' | 'empty' | 'accepted' }
   | { ok: false; status: 'paused'; detail: string }
   | { ok: false; status: 'blocked'; recovery: NonNullable<AgentState['recovery']> }
+export const workspaceBrowserUrl = z.url({ protocol: /^https?$/ }).max(4000).refine((input) => {
+  if (!/^https?:\/\//i.test(input) || [...input].some(character => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127)) return false
+  try {
+    const url = new URL(input)
+    return !url.username && !url.password
+  } catch { return false }
+}, 'Use an HTTP or HTTPS address without credentials.')
+export type BrowserTab = { id: string; label?: string }
+export type BrowserDockState = { tabs: BrowserTab[]; openTabId?: string }
 export interface PublicState {
+  browserDocks?: Record<string, BrowserDockState>
   worktreeVersion: number
   projects: Project[]
   conversations: Conversation[]

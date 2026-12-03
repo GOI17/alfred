@@ -33,6 +33,8 @@ const model = new MockLanguageModelV4({
     const firstStep = prompt.at(-1)?.role === 'user'
     const action = firstStep && (text.includes('[delegated-approval]') ? {
       name: 'write_file', input: { path: 'hello.txt', content: 'Agent proposal\n' },
+    } : text.includes('[open-in-workspace-browser]') ? {
+      name: 'open_workspace_browser', input: { url: `http://127.0.0.1:${port}/browser-lab-page` },
     } : text.includes('[delegated-delivery]') ? {
       name: 'report_delivery', input: {
         title: 'Greeting review', summary: 'Reviewed the greeting.', verification: 'Lab check', pending: '', files: ['hello.txt'],
@@ -83,5 +85,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => 
   void close().then(() => process.exit(0))
 })
 const port = Number(process.env.ALFRED_CHAT_LAB_PORT ?? 4312)
+app.get('/browser-lab-page', async (_request, reply) => reply.type('text/html').send('<!doctype html><title>Local browser fixture</title><h1>Browser test page</h1>'))
 await app.listen({ host: '127.0.0.1', port })
 console.log(`Chat lab: http://127.0.0.1:${port} — code: alfred-chat-lab-only`)

@@ -21,6 +21,7 @@ import { useModelCatalogPrefetch } from './model-catalog'
 import { useWebappInstall } from './webapp-install'
 import { panelId } from './panel-id'
 import { onOpenWorkspaceFile, openWorkspaceFile } from './open-file'
+import { onOpenBrowserLink } from './open-browser-link'
 import { Sidebar } from './sidebar'
 import { readGroups, storeGroups, type ProjectGroup } from './project-groups'
 import { WorktreePicker } from './worktree-picker'
@@ -306,22 +307,22 @@ function WorkspaceApp({ workspace: { state, authenticated, connected, refresh } 
       // Browser and Git share the right sidebar; Terminal stays independent.
       if (shown && kind === 'browser') visible.git = false
       if (shown && kind === 'git') visible.browser = false
-      const maximized = current.maximized && visible[current.maximized] ? current.maximized : null
+      const maximized = current.maximized && visible[current.maximized] && !(shown && kind === 'browser' && current.maximized !== 'browser') ? current.maximized : null
       return { ...previous, [canvasChatId]: { visible, maximized } }
     })
   }
   function addTool(kind: ToolKind) {
-    if (!conversation || busy || (mobile && kind !== 'git') || panes(conversation.layout).length >= 8) return
+    if (!conversation || kind !== 'terminal' || busy || mobile || panes(conversation.layout).length >= 8) return
     const id = conversation.id
     const next = { type: 'pane' as const, id: panelId(), kind }
-    const layout: Layout = { type: 'split', id: panelId(), direction: kind === 'terminal' ? 'column' : 'row', ratio: 0.5, children: [conversation.layout, next] }
+    const layout: Layout = { type: 'split', id: panelId(), direction: 'column', ratio: 0.5, children: [conversation.layout, next] }
     void execute(async () => {
       await api(`/conversations/${id}/layout`, layout, 'PUT'); await refresh(); setActivePane(next.id); showTool(kind, true)
     })
   }
   function toggleTool(kind: ToolKind) {
     if (!conversation) return
-    if (kind === 'git' || panes(conversation.layout).some((pane) => pane.kind === kind)) showTool(kind, !tools.visible[kind])
+    if (kind !== 'terminal' || panes(conversation.layout).some((pane) => pane.kind === kind)) showTool(kind, !tools.visible[kind])
     else addTool(kind)
   }
   function maximizeTool(kind: ToolKind) {
@@ -331,13 +332,13 @@ function WorkspaceApp({ workspace: { state, authenticated, connected, refresh } 
     })
   }
   function toolButton(kind: ToolKind) {
-    if (!conversation || (mobile && kind !== 'git')) return null
+    if (!conversation || (mobile && kind === 'terminal')) return null
     const label = kind === 'terminal' ? 'Terminal' : kind === 'browser' ? t('Browser', 'Navegador') : t('Delegated work', 'Trabajo delegado')
     const Icon = kind === 'terminal' ? Terminal : kind === 'browser' ? Globe : ClipboardList
-    const exists = kind === 'git' || panes(conversation.layout).some((pane) => pane.kind === kind)
+    const exists = kind !== 'terminal' || panes(conversation.layout).some((pane) => pane.kind === kind)
     const shown = exists && tools.visible[kind]
     const attention = kind === 'git' ? workAttention : 0
-    return <Button key={kind} variant="ghost" size={mobile ? "action-row" : "icon"} disabled={kind !== 'git' && (busy || (!exists && panes(conversation.layout).length >= 8))} onClick={() => toggleTool(kind)} aria-label={label} aria-pressed={shown} aria-description={attention ? t(`${attention} need your attention`, `${attention} requieren tu atención`) : undefined} title={`${shown ? t('Hide', 'Ocultar') : t('Show', 'Mostrar')} ${label}`}><Icon size={18} />{mobile && label}{attention > 0 && <span className="delegated-rail-count" aria-hidden="true">{attention > 99 ? '99+' : attention}</span>}</Button>
+    return <Button key={kind} variant="ghost" size={mobile ? "action-row" : "icon"} disabled={kind === 'terminal' && (busy || (!exists && panes(conversation.layout).length >= 8))} onClick={() => toggleTool(kind)} aria-label={label} aria-pressed={shown} aria-description={attention ? t(`${attention} need your attention`, `${attention} requieren tu atención`) : undefined} title={`${shown ? t('Hide', 'Ocultar') : t('Show', 'Mostrar')} ${label}`}><Icon size={18} />{mobile && label}{attention > 0 && <span className="delegated-rail-count" aria-hidden="true">{attention > 99 ? '99+' : attention}</span>}</Button>
   }
   function selectSearchResult(result: SearchResult) {
     setFileSearchConversation('')
@@ -363,7 +364,7 @@ function WorkspaceApp({ workspace: { state, authenticated, connected, refresh } 
       { id: 'sidebar', label: t('View: Toggle sidebar', 'Vista: Mostrar u ocultar barra lateral'), run: () => mobile ? setMobileOpen(value => !value) : toggleSidebar() },
       ...(['all', 'files', 'conversations', 'messages', 'worktrees'] as const).map(kind => ({ id: `search-${kind}`, label: `${t('Search', 'Buscar')}: ${{ all: t('All (⌘P / Ctrl+P)', 'Todo (⌘P / Ctrl+P)'), files: t('Files', 'Archivos'), conversations: t('Conversations', 'Conversaciones'), messages: t('Messages', 'Mensajes'), worktrees: 'Worktrees' }[kind]}`, run: () => { setSearchFilter(kind); setFileSearchConversation('workspace') } })),
       { id: 'files', label: t('View: Files', 'Vista: Archivos'), disabled: !conversation, run: () => { if (conversation) { setFilesConversation(conversation.id); showTool('browser', false); showTool('git', false) } } },
-      ...(['terminal', 'browser', 'git'] as const).map(kind => ({ id: kind, label: `${t('View', 'Vista')}: ${kind}`, disabled: !conversation || busy || (mobile && kind !== 'git') || (kind === 'git' && project?.kind !== 'git'), run: () => toggleTool(kind) })),
+      ...(['terminal', 'browser', 'git'] as const).map(kind => ({ id: kind, label: `${t('View', 'Vista')}: ${kind}`, disabled: !conversation || (kind === 'terminal' && (busy || mobile)) || (kind === 'git' && project?.kind !== 'git'), run: () => toggleTool(kind) })),
       { id: 'new-terminal', label: t('Terminal: New terminal', 'Terminal: Nueva terminal'), disabled: !conversation || mobile || busy || !!conversation && panes(conversation.layout).length >= 8, run: () => addTool('terminal') },
       { id: 'new-worktree', label: t('Worktree: Create', 'Worktree: Crear'), disabled: project?.kind !== 'git' || !connected, run: () => setDialog('worktree') },
       { id: 'phone', label: t('Phone: Connection', 'Móvil: Conexión'), disabled: !canConnectPhone, run: () => setDialog('phone') },
@@ -381,7 +382,7 @@ function WorkspaceApp({ workspace: { state, authenticated, connected, refresh } 
     addTerminal: () => addTool('terminal'), newConversation,
     nextPane: () => {
       if (!conversation) return false
-      const leaves = panes(conversation.layout).filter((pane) => !mobile || pane.kind === 'chat' || pane.kind === 'git')
+      const leaves = panes(conversation.layout).filter((pane) => pane.kind === 'chat' || (!mobile && pane.kind === 'terminal'))
       const current = leaves.findIndex((pane) => pane.id === activePane)
       const next = leaves[(current + 1) % leaves.length]
       if (!next) return true
@@ -394,6 +395,21 @@ function WorkspaceApp({ workspace: { state, authenticated, connected, refresh } 
     search: () => { setSearchFilter('all'); setFileSearchConversation('workspace') },
     togglePalette: () => { if (paletteCommands) setPaletteCommands(undefined); else if (!document.querySelector('[role="dialog"]')) openCommandPalette() },
   })
+  const handleBrowserLink = useEffectEvent((request: { conversationId: string; url: string }) => {
+    if (!deckIds.has(request.conversationId)) return
+    setFocusedChatId(request.conversationId)
+    void api(`/conversations/${request.conversationId}/browser-tabs`, { url: request.url }).catch(cause => setError(errorMessage(cause)))
+  })
+  useEffect(() => onOpenBrowserLink(request => handleBrowserLink(request)), [])
+  const seenBrowserTabs = useRef(new Map<string, string>())
+  const browserConversationId = headerConversation?.id
+  const openBrowserTab = browserConversationId ? state?.browserDocks?.[browserConversationId]?.openTabId : undefined
+  const revealBrowser = useEffectEvent(() => showTool('browser', true))
+  useEffect(() => {
+    if (!browserConversationId || !openBrowserTab || seenBrowserTabs.current.get(browserConversationId) === openBrowserTab) return
+    seenBrowserTabs.current.set(browserConversationId, openBrowserTab)
+    revealBrowser()
+  }, [browserConversationId, openBrowserTab])
   if (authenticated === undefined) return <div className="loading-screen"><span className="brand-mark">a·</span><p>{t('Opening your workspace…', 'Abriendo tu espacio…')}</p></div>
   if (!authenticated || !state) return <Suspense fallback={<div className="loading-screen" role="status">{t('Loading…', 'Cargando…')}</div>}><Login connected={refresh} /></Suspense>
   const prLabel = pr ? `${pr.provider === 'GitLab' ? 'MR !' : 'PR #'}${pr.number}` : t('No active PR', 'Sin PR activo')
@@ -480,7 +496,7 @@ function WorkspaceApp({ workspace: { state, authenticated, connected, refresh } 
       <div className="workspace-content-row">
       <div className="workspace-content-main">
       {codexThread && codexScope ? <CodexHistoryPanel key={JSON.stringify([codexScope.projectId, codexScope.workspacePath, codexThread.id])} scope={codexScope} thread={codexThread} />
-        : conversation ? <OpenCommandPalette.Provider value={openCommandPalette}><ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout workConversation={headerConversation ?? conversation} gitDetailsRequest={gitDetailsRequest} onOpenGit={id => { setFocusedChatId(id); setGitDetailsRequest({ id }); showTool('git', true) }} chatOptions={deckConversations} pinnedIds={pinnedIds} workspaceName={activeGroup?.name} onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (tools.maximized === 'git' || (!mobile && panes(conversation.layout).some((pane) => pane.kind === tools.maximized))) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider></OpenCommandPalette.Provider>
+        : conversation ? <OpenCommandPalette.Provider value={openCommandPalette}><ChatHeaderTarget.Provider value={chatHeaderTarget}><PanelLayout workConversation={headerConversation ?? conversation} gitDetailsRequest={gitDetailsRequest} onOpenGit={id => { setFocusedChatId(id); setGitDetailsRequest({ id }); showTool('git', true) }} chatOptions={deckConversations} pinnedIds={pinnedIds} workspaceName={activeGroup?.name} onActiveChatChange={setFocusedChatId} floatingIds={floatingIds} setFloatingIds={setFloatingIds} mobile={mobile} key={conversation.id} conversation={conversation} state={state} active={activePane} setActive={setActivePane} update={updateLayout} settings={() => setDialog('settings')} visible={tools.visible} toggle={toggleTool} maximized={tools.maximized && (tools.maximized === 'git' || tools.maximized === 'browser' || (!mobile && panes(conversation.layout).some((pane) => pane.kind === tools.maximized))) ? tools.maximized : null} maximize={maximizeTool} addTerminal={() => addTool('terminal')} busy={busy} /></ChatHeaderTarget.Provider></OpenCommandPalette.Provider>
         : <div className="start-screen">
           <div className="start-orbit"><span className="brand-mark">a<span>·</span></span><span className="orbit-symbol orbit-one"><MessageSquare size={20} /></span><span className="orbit-symbol orbit-two"><GitBranch size={20} /></span><span className="orbit-symbol orbit-three"><Terminal size={20} /></span></div>
           <p className="eyebrow">{t('LESS NOISE. MORE SPACE.', 'MENOS RUIDO. MÁS ESPACIO.')}</p><h1>{(project || activeGroup) ? t('Your next step starts here.', 'Tu siguiente paso empieza aquí.') : t('A place for your ideas.', 'Un lugar para tus ideas.')}</h1>

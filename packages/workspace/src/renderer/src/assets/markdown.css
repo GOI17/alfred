@@ -43,3 +43,36 @@
   .markdown .code-editor-toolbar button { min-height: 44px; }
   .markdown .code-editor pre { padding: var(--ds-space-150, 12px); }
 }
+
+.chat-link-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: min(230px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
+}
+.chat-link-menu > [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.chat-link-menu > [role='menuitem']:is(:hover, :focus-visible) {
+  background: var(--accent);
+}

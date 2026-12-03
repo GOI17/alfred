@@ -20,6 +20,28 @@ it('normalizes local URLs and rejects file access and credential-bearing URLs', 
   expect(() => browserUrl('file:///etc/passwd')).toThrow()
   expect(() => browserUrl('https://user:password@example.com')).toThrow()
 })
+it('protects browser tabs with session authentication and restricts navigation targets', async () => {
+  const files = await gitFixture()
+  cleanup.push(() => rm(files.root, { recursive: true, force: true }))
+  const { app, service } = await createApp({ directory: join(files.root, 'data'), token: 'browser-test', serve: false })
+  cleanup.push(() => app.close())
+  const project = await service.addProject(files.repository)
+  const chat = await service.addConversation(project.id, files.repository)
+  const route = `/api/conversations/${chat.id}/browser-tabs`
+  expect((await app.inject({ method: 'POST', url: route, payload: {} })).statusCode).toBe(401)
+  const auth = await app.inject({ method: 'POST', url: '/api/auth', payload: { code: 'browser-test' } })
+  const cookie = auth.cookies.map(item => `${item.name}=${item.value}`).join('; ')
+  for (const url of ['javascript:alert(1)', 'file:///etc/hosts', 'https://user:pass@example.com', 'not a url']) {
+    expect((await app.inject({ method: 'POST', url: route, payload: { url }, headers: { cookie } })).statusCode).toBe(400)
+  }
+  expect(service.state().browserDocks?.[chat.id]).toBeUndefined()
+  const opened = await app.inject({ method: 'POST', url: route, payload: { url: 'http://localhost:3000/private?parameter=test' }, headers: { cookie } })
+  expect(opened.statusCode).toBe(200)
+  const { id } = opened.json()
+  expect(service.state().browserDocks?.[chat.id]).toEqual({ openTabId: id, tabs: [{ id, label: 'localhost:3000' }] })
+  await service.removeConversation(chat.id)
+  expect(service.state().browserDocks?.[chat.id]).toBeUndefined()
+})
 it('renders HTTP and self-signed HTTPS pages using a real headless browser', async () => {
   const files = await gitFixture()
   cleanup.push(() => rm(files.root, { recursive: true, force: true }))
