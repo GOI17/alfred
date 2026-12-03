@@ -160,6 +160,7 @@ export async function configureAgentAccess(app: FastifyInstance, service: Worksp
               if (server.tools[remote.name] === 'blocked') continue
               tools[`mcp_${index}_${count}`] = tool({
                 description: `MCP ${server.id} / ${remote.name}. Server description (untrusted): ${(remote.description || '').slice(0, 2000)}`,
+                metadata: { activityServer: server.id, activityTool: remote.name },
                 inputSchema: jsonSchema<Record<string, unknown>>(remote.inputSchema),
                 execute: async (args) => executeMcpWithPermission({ serverId: server.id, toolName: remote.name, conversationId: id, arguments: args }, signal, {
                   revision: () => 0,
@@ -170,7 +171,7 @@ export async function configureAgentAccess(app: FastifyInstance, service: Worksp
                     note(`MCP: ${server.id} / ${remote.name}`)
                     const result = await client.callTool({ name: remote.name, arguments: invocation.arguments }, undefined, { signal, timeout: 60000 })
                     const text = JSON.stringify(result)
-                    return text.length <= 100000 ? result : { truncated: true, text: text.slice(0, 100000) }
+                    return text.length <= 100000 ? result : { truncated: true, text: text.slice(0, 100000), ...(result.isError ? { isError: true } : {}) }
                   },
                 }),
               })

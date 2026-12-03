@@ -24,6 +24,7 @@ import { ContextPermissions } from './context-permissions'
 import { useUI } from './ui-preferences'
 import { useChatReading } from './use-chat-reading'
 import { MessageAttachments } from './message-attachments'
+import { ToolActivityNote } from './tool-activity-note'
 import './assets/attachments.css'
 import './assets/message-queue.css'
 import './assets/message-phases.css'
@@ -52,7 +53,13 @@ const ChatMessage = memo(function ChatMessage({ message, conversationId, active 
                   <div className="markdown"><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>
                 </section>)}
               </div> : <div className="markdown"><Markdown conversationId={conversationId}>{message.text}</Markdown></div>}
-              {message.notes.length > 0 && <details className="tool-notes"><summary className="workspace-disclosure"><DisclosureChevron />{t('Tool log and notices', 'Herramientas y avisos')} · {message.notes.length}</summary>{message.notes.map((note, index) => <p key={index}>{note}</p>)}</details>}
+              {message.notes.length > 0 && <details className="tool-notes">
+                <summary className="workspace-disclosure"><DisclosureChevron />{t('Tool log and notices', 'Herramientas y avisos')} · {message.notes.length}</summary>
+                {message.notes.map((note, index) => {
+                  const activity = message.toolActivity?.[index]
+                  return activity ? <ToolActivityNote key={index} text={note} activity={activity} /> : <p key={index}>{note}</p>
+                })}
+              </details>}
             </div>
           </article>
 })
