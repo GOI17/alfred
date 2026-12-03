@@ -15,6 +15,7 @@ const conversation: Conversation = {
   layout: { type: 'pane', id: 'pane', kind: 'chat' },
   messages: [{ id: 'partial', role: 'assistant', text: 'Resultado parcial conservado', notes: [], createdAt: '', consumedTokens: 240_000, contextUsage: { provider: 'openai', model: 'fixture', inputTokens: 48_000, outputTokens: 2_000, limit: 500_000, measuredAt: '2026-01-01T00:00:00Z', capacitySource: 'runtime' } }],
 }
+const recoveryFixture = new URLSearchParams(location.search).get('recovery')
 const state: PublicState = { worktreeVersion: 0, projects: [], conversations: [conversation], providers: [{ id: 'openai', model: 'fixture' }], agents: {}, chatgpt: { accounts: [] } }
 if (new URLSearchParams(location.search).has('provider-catalogs')) {
   state.providers[0].catalogRevision = 'fixture-openai'
@@ -22,7 +23,8 @@ if (new URLSearchParams(location.search).has('provider-catalogs')) {
 }
 function Fixture() {
   const [messages, setMessages] = useState(conversation.messages)
-  const [agent, setAgent] = useState<AgentState>({ status: 'idle' })
+  const [agent, setAgent] = useState<AgentState>(recoveryFixture === 'blocked'
+    ? { status: 'error', recovery: { reason: 'unknown-tool-outcome', attemptId: 'partial' } } : { status: 'idle' })
   if (new URLSearchParams(location.search).has('inspector')) return <StudioInspector open conversation={{ ...conversation, messages: [{
     id: 'sources', role: 'user', text: '', createdAt: '', notes: ['Una nota extensa: ' + 'ActividadSinEspacios'.repeat(6)],
     attachments: Array.from({ length: 4 }, (_, index) => ({ name: `${index}-${'NombreLargo'.repeat(10)}.txt`, mediaType: 'text/plain', data: btoa(`Fuente ${index}`) })),
@@ -35,7 +37,7 @@ function Fixture() {
       { name: 'nota.html', mediaType: 'text/plain', data: btoa('<strong>Alfred</strong>') },
       { name: 'dañada.png', mediaType: 'image/png', data: btoa('invalid image') },
     ] }])}>Cargar adjuntos</button>
-    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}><ChatPanel conversation={{ ...conversation, messages }} state={state} agent={agent} settings={() => {}} /></div>
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}><ChatPanel conversation={{ ...conversation, messages, queuePaused: !!recoveryFixture }} state={state} agent={agent} settings={() => {}} /></div>
   </main>
 }
 createRoot(document.getElementById('root')!).render(<UIPreferences><Fixture /></UIPreferences>)

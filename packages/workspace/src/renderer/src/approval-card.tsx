@@ -6,11 +6,13 @@ import { api, errorMessage } from './api'
 import { Button } from './components/ui/button'
 import { useUI } from './ui-preferences'
 
-export function ApprovalCard({ approval, conversationId, onError }: {
-  approval: NonNullable<AgentState['approval']>; conversationId: string; onError: (message: string) => void
+export function ApprovalCard({ approval, conversationId, onError, onDecisionReceived }: {
+  approval: NonNullable<AgentState['approval']>; conversationId: string; onError?: (message: string) => void
+  onDecisionReceived?: (accepted: boolean) => void
 }) {
   const { t } = useUI()
-  const operation = /^(Connect MCP:|MCP:|Terminal:)/.test(approval.path)
+  const browser = approval.kind === 'browser'
+  const operation = browser || /^(Connect MCP:|MCP:|Terminal:)/.test(approval.path)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const lock = useRef(false)
@@ -31,14 +33,19 @@ export function ApprovalCard({ approval, conversationId, onError }: {
       await api(`/conversations/${conversationId}/approval`, { approvalId: approval.id, accepted })
       setNotice(t('Decision received. Execution results will appear in the conversation.', 'Decisión recibida. Los resultados de ejecución aparecerán en la conversación.'))
     } catch (error) {
-      onError(errorMessage(error))
+      onError?.(errorMessage(error))
       setNotice(t('Could not confirm receipt. Check the conversation before taking further action; the decision will not be resent.', 'No se pudo confirmar la recepción. Revisa la conversación antes de continuar; la decisión no se reenviará.'))
+      return
     } finally { setSaving(false) }
+    onDecisionReceived?.(accepted)
   }
-  const title = operation ? t('Authorize operation', 'Autorizar operación') : t('Review changes', 'Revisar cambios')
+  const title = browser ? t('Open in Alfred Workspace', 'Abrir en Alfred Workspace') : operation ? t('Authorize operation', 'Autorizar operación') : t('Review changes', 'Revisar cambios')
   return <div className="approval-card" role="region" aria-label={title}>
     <SectionMessage appearance="warning" title={title} headingLevel="h3" testId="approval-section-message">
-      {files ? <>
+      {browser ? <>
+        <p>{t('The agent wants to open this URL in the workspace browser:', 'El agente quiere abrir esta dirección en el navegador del workspace:')}</p>
+        <pre tabIndex={0} role="region" aria-label={t('Address to open', 'Dirección que se abrirá')}>{approval.content}</pre>
+      </> : files ? <>
         <p>{files.length === 1 ? t('The agent proposes writing one file.', 'El agente propone escribir un archivo.') : t(`The agent proposes writing ${files.length} files.`, `El agente propone escribir ${files.length} archivos.`)} {t('Approval covers only the contents shown.', 'La aprobación cubre solo el contenido mostrado.')}</p>
         {files.map((file, index) => <details key={index}><summary className="workspace-disclosure"><DisclosureChevron /><code>{file.path}</code> · {t('View proposed content', 'Ver contenido propuesto')}</summary><pre tabIndex={0} role="region" aria-label={`${t('Proposed content', 'Contenido propuesto')}: ${file.path}`}>{file.content}</pre></details>)}
         <p>{t('Saving is not atomic: if a file fails, successfully saved files will be reported.', 'El guardado no es atómico: si un archivo falla, se informarán los archivos guardados correctamente.')}</p>
@@ -50,7 +57,7 @@ export function ApprovalCard({ approval, conversationId, onError }: {
       <p role="status" aria-atomic="true">{notice}</p>
       <div className="approval-actions" aria-busy={saving}>
         <Button variant="secondary" size="small" disabled={!!notice} onClick={() => void decide(false)}><X size={14} />{files && files.length > 1 ? t('Reject all', 'Rechazar todo') : t('Reject', 'Rechazar')}</Button>
-        <Button size="small" disabled={!!notice} onClick={() => void decide(true)}><Check size={14} />{operation ? t('Authorize', 'Autorizar') : files && files.length > 1 ? t(`Approve ${files.length} writes`, `Aprobar las ${files.length} escrituras`) : t('Approve write', 'Aprobar escritura')}</Button>
+        <Button size="small" disabled={!!notice} onClick={() => void decide(true)}><Check size={14} />{browser ? t('Open page', 'Abrir página') : operation ? t('Authorize', 'Autorizar') : files && files.length > 1 ? t(`Approve ${files.length} writes`, `Aprobar las ${files.length} escrituras`) : t('Approve write', 'Aprobar escritura')}</Button>
       </div>
     </SectionMessage>
   </div>

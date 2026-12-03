@@ -40,7 +40,7 @@ type WorkspaceTools = {
   write_file: Tool<{ path: string; content: string }, string>
   write_files: Tool<{ files: { path: string; content: string }[] }, BatchWriteResult>
 }
-export function workspaceTools(root: string, approve: (path: string, content: string) => Promise<boolean>, options: { automatic?: boolean; signal?: AbortSignal; readPath?: (path: string) => Promise<string>; projectScope?: WorkspaceProjectScope } = {}): WorkspaceTools {
+export function workspaceTools(root: string, approve: (path: string, content: string) => Promise<boolean>, options: { automatic?: boolean; signal?: AbortSignal; beforeWrite?: (signal?: AbortSignal) => Promise<void>; readPath?: (path: string) => Promise<string>; projectScope?: WorkspaceProjectScope } = {}): WorkspaceTools {
   const checkStopped = () => { if (options.signal?.aborted) throw new Error('Write canceled: agent stopped.') }
   const location = (path: string) => {
     const projects = options.projectScope?.()
@@ -87,18 +87,26 @@ export function workspaceTools(root: string, approve: (path: string, content: st
         ? 'Automatically create or replace a workspace text file (YOLO mode). Read the file first. The folder must exist. Path and secret restrictions still apply.'
         : 'Propose creating or replacing a text file; explicit user approval is required. The folder must exist. Use write_files for a single review of related changes across files.',
       inputSchema: z.object({ path: z.string(), content: z.string().max(100_000) }),
-      execute: async ({ path, content }) => {
+      execute: async ({ path, content }, { abortSignal }) => {
         checkStopped()
         if (content.includes('\0') || Buffer.byteLength(content, 'utf8') > 100_000)
           throw new Error('Each file must be text up to 100 KB.')
         const original = await fileFor(path, true)
         const before = await fingerprint(original)
         if (!(await approve(path, content))) return 'The user rejected the write. The file was not modified.'
-        const target = await fileFor(path, true)
-        if (target !== original || before !== (await fingerprint(target)))
-          throw new Error('The file changed during the operation. Read it again and propose the change.')
+        const verify = async () => {
+          if (await fileFor(path, true) !== original || await fingerprint(original) !== before)
+            throw new Error('The file changed during the operation. Read it again and propose the change.')
+        }
+        await verify()
         checkStopped()
-        await writeFile(target, content, { encoding: 'utf8', flag: before === undefined ? 'wx' : 'w' })
+        if (options.beforeWrite) {
+          await options.beforeWrite(abortSignal)
+          await verify() // The durable checkpoint may have waited behind other writes.
+        }
+        checkStopped()
+        abortSignal?.throwIfAborted()
+        await writeFile(original, content, { encoding: 'utf8', flag: before === undefined ? 'wx' : 'w' })
         await invalidateWorkspaceFiles(location(path).root)
         return `File saved: ${path}`
       },
@@ -108,7 +116,7 @@ export function workspaceTools(root: string, approve: (path: string, content: st
         ? 'Automatically save a batch of workspace files (YOLO mode). Read the files first and present their full contents. Folders must exist. Path and secret restrictions still apply. Saving is not atomic: report any partial result.'
         : 'Propose a batch of related changes for approval and saving in a single review. Read the necessary files first. Present the full contents of each file. Approval covers only this batch, never future changes. Folders must exist. Saving is not atomic: report any partial result.',
       inputSchema: z.object({ files: z.array(z.object({ path: z.string().min(1), content: z.string().max(100_000) })).min(1).max(20) }),
-      execute: async ({ files }): Promise<BatchWriteResult> => {
+      execute: async ({ files }, { abortSignal }): Promise<BatchWriteResult> => {
         checkStopped()
         if (files.reduce((size, file) => size + Buffer.byteLength(file.content, 'utf8'), 0) > 500_000)
           throw new Error('The batch cannot exceed 500 KB.')
@@ -137,6 +145,12 @@ export function workspaceTools(root: string, approve: (path: string, content: st
           try {
             await verify(file)
             checkStopped()
+            if (!saved.length && options.beforeWrite) {
+              await options.beforeWrite(abortSignal)
+              await verify(file)
+            }
+            checkStopped()
+            abortSignal?.throwIfAborted()
             await writeFile(file.target, file.content, { encoding: 'utf8', flag: file.before === undefined ? 'wx' : 'w' })
             saved.push(file.path)
             await invalidateWorkspaceFiles(location(file.path).root)

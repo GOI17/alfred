@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { realpath, readdir, stat } from 'node:fs/promises'
-import { panes, type Conversation, type Layout, type PublicState } from '../shared/contracts.js'
+import { panes, workspaceBrowserUrl, type BrowserDockState, type Conversation, type Layout, type PublicState } from '../shared/contracts.js'
 import { Store } from './store.js'
 import { StreamProjection } from './stream-projection.js'
 import type { SessionPort } from './session-port.js'
 import { createLegacySessionAdapter, type SessionAdapter, type SessionAdapterFactory } from './session-adapter.js'
 import { Vault, loadSecret } from './vault.js'
-import { Browsers } from './browsers.js'
+import { browserUrl, Browsers } from './browsers.js'
 import { Terminals } from './terminals.js'
 import { ChatgptOAuth } from './chatgpt-oauth.js'
 import * as git from './git.js'
@@ -19,6 +19,7 @@ export class WorkspaceService {
   readonly events = new EventEmitter()
   readonly terminals = new Terminals()
   readonly browsers = new Browsers()
+  private browserDocks = new Map<string, { tabs: { id: string; label?: string; url?: string }[]; openTabId?: string }>()
   readonly chat: SessionPort
   readonly adapter: SessionAdapter
   readonly chatgpt: ChatgptOAuth
@@ -35,6 +36,7 @@ export class WorkspaceService {
     this.chatgpt = new ChatgptOAuth(store, vault, () => this.changed())
     this.adapter = adapterFactory({ store, vault, changed: () => this.changed(), model, chatgptModel: () => this.chatgpt.model() })
     this.chat = this.adapter.session
+    if (this.adapter.legacyBindings) this.adapter.legacyBindings.openBrowser = (id, url) => this.openBrowserTab(id, url).id
   }
   static async open(directory: string, model?: LanguageModel, adapterFactory: SessionAdapterFactory = createLegacySessionAdapter) {
     const store = await new Store(directory).open()
@@ -52,6 +54,10 @@ export class WorkspaceService {
     const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value))
     return {
       worktreeVersion: this.worktreeVersion,
+      browserDocks: Object.fromEntries([...this.browserDocks].map(([id, dock]): [string, BrowserDockState] => [id, {
+        tabs: dock.tabs.map(({ id, label }) => label ? { id, label } : { id }),
+        ...(dock.openTabId ? { openTabId: dock.openTabId } : {}),
+      }])),
       projects: data.projects,
       conversations: this.streamProjection.conversations(data.conversations, partials),
       providers: data.providers,
@@ -216,8 +222,36 @@ export class WorkspaceService {
       })
     })
   }
+  openBrowserTab(id: string, input?: string) {
+    this.conversation(id)
+    const url = input === undefined ? undefined : browserUrl(input)
+    if (url) workspaceBrowserUrl.parse(url)
+    const dock = this.browserDocks.get(id) ?? { tabs: [] }
+    if (dock.tabs.length >= 8) throw new Error('Close a browser tab before opening another one.')
+    const tab = { id: randomUUID(), label: url && new URL(url).host, url }
+    dock.tabs.push(tab)
+    dock.openTabId = tab.id
+    this.browserDocks.set(id, dock)
+    this.changed()
+    return { id: tab.id }
+  }
+  browserTab(id: string, tabId: string) {
+    return this.browserDocks.get(id)?.tabs.find(tab => tab.id === tabId)
+  }
+  async closeBrowserTab(id: string, tabId: string) {
+    const dock = this.browserDocks.get(id)
+    if (!dock || !this.browserTab(id, tabId)) throw new Error('Browser tab not found.')
+    dock.tabs = dock.tabs.filter(tab => tab.id !== tabId)
+    if (dock.openTabId === tabId) delete dock.openTabId
+    if (!dock.tabs.length) this.browserDocks.delete(id)
+    this.changed()
+    await this.browsers.remove(tabId)
+  }
   private async dispose(conversation: Conversation) {
     await this.chat.stop(conversation.id)
+    const dock = this.browserDocks.get(conversation.id)
+    this.browserDocks.delete(conversation.id)
+    await Promise.all(dock?.tabs.map(tab => this.browsers.remove(tab.id)) ?? [])
     for (const pane of panes(conversation.layout)) {
       this.terminals.remove(pane.id)
       await this.browsers.remove(pane.id)

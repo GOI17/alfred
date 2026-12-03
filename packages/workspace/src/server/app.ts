@@ -7,6 +7,7 @@ import { copilotRoutes } from './copilot.js'
 import { revealFileRoutes } from './reveal-file.js'
 import { subagentRoutes } from './subagents.js'
 import { harnessRoutes } from './harness-routes.js'
+import { codexHistoryRoutes } from './codex-history-routes.js'
 import { HarnessRegistry } from './harness-runtime.js'
 import type { HarnessEnvironment } from './harness-discovery.js'
 import { viewerDirectory, viewerFile } from './file-viewer.js'
@@ -26,7 +27,9 @@ import {
   panes,
   permissionModeSchema,
   providerId,
+  type QueueResumeResult,
 } from '../shared/contracts.js'
+import { deliveryInbox, deliveryState } from '../shared/delegated-work.js'
 import { attachmentsSchema } from '../shared/attachments.js'
 import { authentication } from './auth.js'
 import { WorkspaceService } from './service.js'
@@ -69,6 +72,7 @@ export async function createApp(options: {
     return provider ? service.vault.decrypt(provider.encryptedKey) : process.env.OPENAI_API_KEY
   })
   subagentRoutes(app, service)
+  codexHistoryRoutes(app, options.directory, () => service.store.get().projects, options.harnessEnvironment)
   if (service.adapter.legacyBindings) harnessRoutes(app, service, harnesses)
   app.get('/api/runtime', async () => service.adapter.describe())
   await notificationRoutes(app, service)
@@ -306,18 +310,47 @@ export async function createApp(options: {
     })
     return { ok: true }
   })
+  app.put('/api/conversations/:id/deliveries/:deliveryId/review', async request => {
+    const { id, deliveryId } = z.object({ id: z.string().uuid(), deliveryId: z.string().uuid() }).parse(request.params)
+    await service.store.updateConversation(id, current => {
+      const delivery = current && deliveryState(current, deliveryId)
+      if (!current || !delivery || deliveryInbox(current).adjustments.has(deliveryId)) throw new Error('This delivery is no longer awaiting review.')
+      delivery.reviewedAt ??= new Date().toISOString()
+    })
+    service.changed()
+    return { ok: true }
+  })
+  app.post('/api/conversations/:id/deliveries/:deliveryId/adjustments', async request => {
+    const { id, deliveryId } = z.object({ id: z.string().uuid(), deliveryId: z.string().uuid() }).parse(request.params)
+    const { text, provider } = z.object({ text: z.string().trim().min(1).max(4000), provider: providerId }).parse(request.body)
+    await service.mutate(async () => {
+      if (!service.chat.requestDeliveryChanges) throw new Error('This runtime does not support delivery adjustments.')
+      await service.workspace(service.conversation(id))
+      await service.chat.requestDeliveryChanges(id, deliveryId, text, provider)
+    })
+    return { ok: true }
+  })
   app.post('/api/conversations/:id/queue/remove', async (request) => {
     const { messageId } = z.object({ messageId: z.string().uuid() }).parse(request.body)
     await service.chat.removeQueued(id(request.params), messageId)
     return { ok: true }
   })
-  app.post('/api/conversations/:id/queue/resume', async (request) => {
-    const conversation = service.conversation(id(request.params))
-    await service.mutate(async () => {
-      await service.workspace(service.conversation(conversation.id))
-      await service.chat.resume(conversation.id)
+  app.post('/api/conversations/:id/queue/resume', async (request): Promise<QueueResumeResult> => {
+    const conversationId = id(request.params)
+    return service.mutate(async () => {
+      await service.workspace(service.conversation(conversationId))
+      // Adapters returning void acknowledge the request, not execution.
+      return await service.chat.resume(conversationId) ?? { ok: true, status: 'accepted' }
     })
-    return { ok: true }
+  })
+  app.post('/api/conversations/:id/queue/discard-recovery', async (request) => {
+    const conversationId = id(request.params)
+    const { attemptId } = z.object({ attemptId: z.string().uuid() }).parse(request.body)
+    return service.mutate(async () => {
+      service.conversation(conversationId)
+      const discarded = await service.chat.discardRecovery?.(conversationId, attemptId)
+      return { ok: discarded === true }
+    })
   })
   app.post('/api/conversations/:id/title/regenerate', async (request) => {
     if (!service.chat.regenerateTitle) throw new Error('This runtime does not support title regeneration.')
@@ -380,6 +413,12 @@ export async function createApp(options: {
     const staged = await git.diff(await service.workspace(conversation), 'staged')
     return { message: await service.chat.generateCommitMessage(conversation.id, staged.stdout, language) }
   })
+  app.get('/api/conversations/:id/git/overview', async request => {
+    const conversation = service.conversation(id(request.params))
+    if (conversation.workspaceGroupId || service.project(conversation.projectId).kind !== 'git')
+      throw new Error('Select a Git workspace.')
+    return git.overview(await service.workspace(conversation))
+  })
   app.get('/api/conversations/:id/git/totals', async request => git.changeTotals(await service.workspace(service.conversation(id(request.params)))))
   app.get('/api/conversations/:id/diff', async (request) => {
     const { revision, path, context } = z.object({ context: z.literal('full').optional(), revision: z.string().max(64), path: z.string().min(1).max(4000).optional() }).parse(request.query)
@@ -391,6 +430,15 @@ export async function createApp(options: {
     )
     return { text: result.stdout, truncated: result.truncated }
   })
+  app.post('/api/conversations/:id/browser-tabs', async (request) => {
+    const { url } = z.object({ url: z.string().trim().min(1).max(4000).optional() }).parse(request.body)
+    return service.mutate(async () => service.openBrowserTab(id(request.params), url))
+  })
+  app.delete('/api/conversations/:id/browser-tabs/:tabId', async request => {
+    const { id, tabId } = z.object({ id: z.string().uuid(), tabId: z.string().uuid() }).parse(request.params)
+    await service.closeBrowserTab(id, tabId)
+    return { ok: true }
+  })
   for (const kind of ['terminal', 'browser'] as const) {
     app.get(`/api/conversations/:id/${kind}/:paneId`, { websocket: true }, (socket, request) => {
       socket.on('error', () => {})
@@ -399,12 +447,16 @@ export async function createApp(options: {
           .object({ id: z.string().uuid(), paneId: z.string().uuid() })
           .parse(request.params)
         const conversation = service.conversation(conversationId)
-        if (!panes(conversation.layout).some((pane) => pane.id === paneId && pane.kind === kind))
-          throw new Error('Panel not found.')
+        const legacy = panes(conversation.layout).some((pane) => pane.id === paneId && pane.kind === kind)
+        const tab = kind === 'browser' ? service.browserTab(conversationId, paneId) : undefined
+        if (!legacy && !tab) throw new Error('Panel not found.')
         const cwd = await service.workspace(conversation)
         if (socket.readyState !== socket.OPEN) return
         if (kind === 'terminal') service.terminals.attach(paneId, cwd, socket)
-        else await service.browsers.attach(paneId, socket)
+        else {
+          if (tab && service.browserTab(conversationId, paneId) !== tab) throw new Error('Browser tab not found.')
+          await service.browsers.attach(paneId, socket, tab?.url)
+        }
       })().catch((error) => {
         if (socket.readyState === socket.OPEN) {
           socket.send(

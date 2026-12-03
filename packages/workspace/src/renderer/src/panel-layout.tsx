@@ -1,18 +1,19 @@
 import { lazy, Suspense, type Dispatch, type SetStateAction } from 'react'
-import { MessageSquare, Terminal, Globe, GitBranch, Maximize2, Minimize2, Plus, X, Minus, ChevronUp } from './components/ui/icon'
+import { MessageSquare, Terminal, Globe, ClipboardList, Maximize2, Minimize2, Plus, X, Minus, ChevronUp } from './components/ui/icon'
 import type { Conversation, Layout, Pane, PublicState } from '../../shared/contracts'
 import { panes } from '../../shared/contracts'
 import { ChatStudio } from './chat-studio'
 import { Button } from './components/ui/button'
+import { useUI } from './ui-preferences'
 import './assets/panel-content.css'
 
 const TerminalPanel = lazy(() => import('./terminal-panel').then((module) => ({ default: module.TerminalPanel })))
-const BrowserPanel = lazy(() => import('./browser-panel').then((module) => ({ default: module.BrowserPanel })))
-const GitPanel = lazy(() => import('./git-panel').then((module) => ({ default: module.GitPanel })))
+const WorkspaceBrowser = lazy(() => import('./workspace-browser').then(module => ({ default: module.WorkspaceBrowser })))
+const DelegatedWorkPanel = lazy(() => import('./delegated-work-panel').then(module => ({ default: module.DelegatedWorkPanel })))
 export type ToolKind = Exclude<Pane['kind'], 'chat'>
 export type ToolVisibility = Record<ToolKind, boolean>
-export const paneLabels = { chat: 'Conversation', terminal: 'Terminal', browser: 'Browser', git: 'Git' }
-export const paneIcons = { chat: MessageSquare, terminal: Terminal, browser: Globe, git: GitBranch }
+export const paneLabels = { chat: 'Conversation', terminal: 'Terminal', browser: 'Browser', git: 'Delegated work' }
+export const paneIcons = { chat: MessageSquare, terminal: Terminal, browser: Globe, git: ClipboardList }
 export function replaceNode(layout: Layout, id: string, replacement: Layout): Layout {
   if (layout.id === id) return replacement
   if (layout.type === 'pane') return layout
@@ -24,7 +25,7 @@ export function removePane(layout: Layout, id: string): Layout {
   if (layout.children[1].id === id) return layout.children[0]
   return { ...layout, children: [removePane(layout.children[0], id), removePane(layout.children[1], id)] }
 }
-export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveChatChange, floatingIds, setFloatingIds, mobile, conversation, state, active, setActive, update, settings, visible, toggle, maximized, maximize, addTerminal, busy }: {
+export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveChatChange, floatingIds, setFloatingIds, mobile, conversation, state, active, setActive, update, settings, visible, toggle, maximized, maximize, addTerminal, busy, workConversation, gitDetailsRequest, onOpenGit }: {
   chatOptions: Conversation[]
   pinnedIds: ReadonlySet<string>
   workspaceName?: string
@@ -44,30 +45,37 @@ export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveCha
   maximize: (kind: ToolKind) => void
   addTerminal: () => void
   busy: boolean
+  workConversation: Conversation
+  gitDetailsRequest?: { id: string }
+  onOpenGit: (id: string) => void
 }) {
-  const leaves = panes(conversation.layout).filter((pane) => !mobile || pane.kind === 'chat' || pane.kind === 'git')
+  const { t } = useUI()
+  // The inspector is available even during approvals, without changing the saved layout.
+  const leaves = panes(conversation.layout).filter(pane => pane.kind === 'chat' || (!mobile && pane.kind === 'terminal'))
+  const workIsGit = !workConversation.workspaceGroupId && state.projects.some(project => project.id === workConversation.projectId && project.kind === 'git')
   const terminals = leaves.filter((pane) => pane.kind === 'terminal')
   const selectedTerminal = terminals.find((pane) => pane.id === active)?.id || terminals[0]?.id
   const terminalMinimized = !visible.terminal
+  const browserDock = state.browserDocks?.[workConversation.id]
+  const browserShown = visible.browser && (maximized === null || maximized === 'browser')
   function content(pane: Pane) {
     return <Suspense fallback={<p className="muted">Opening tool…</p>}>
-      {pane.kind === 'chat' ? <ChatStudio chatOptions={chatOptions} pinnedIds={pinnedIds} workspaceName={workspaceName} onOpenGit={!conversation.workspaceGroupId && !busy && (leaves.some((item) => item.kind === 'git') || leaves.length < 8) && state.projects.find((project) => project.id === conversation.projectId)?.kind === 'git' ? () => { if (!visible.git) toggle('git') } : undefined} onActiveChatChange={onActiveChatChange} floatingIds={floatingIds} setFloatingIds={setFloatingIds} conversation={conversation} state={state} agent={state.agents[conversation.id]} settings={settings} />
-        : pane.kind === 'terminal' ? <TerminalPanel conversationId={conversation.id} paneId={pane.id} />
-        : pane.kind === 'browser' ? <BrowserPanel endpoint={`/conversations/${conversation.id}/browser/${pane.id}`} active={visible.browser && (maximized === null || maximized === 'browser') && (leaves.find((item) => item.kind === 'browser' && item.id === active) || leaves.find((item) => item.kind === 'browser'))?.id === pane.id} />
-        : <GitPanel conversationId={conversation.id} active={visible.git && (maximized === null || maximized === 'git') && (leaves.find((item) => item.kind === 'git' && item.id === active) || leaves.find((item) => item.kind === 'git'))?.id === pane.id} />}
+      {pane.kind === 'chat' ? <ChatStudio chatOptions={chatOptions} pinnedIds={pinnedIds} workspaceName={workspaceName} onOpenGit={onOpenGit} onActiveChatChange={onActiveChatChange} floatingIds={floatingIds} setFloatingIds={setFloatingIds} conversation={conversation} state={state} agent={state.agents[conversation.id]} settings={settings} />
+        : <TerminalPanel conversationId={conversation.id} paneId={pane.id} />}
     </Suspense>
   }
+  const label = (kind: ToolKind) => kind === 'git' ? t('Delegated work', 'Trabajo delegado') : kind === 'browser' ? t('Alfred Workspace Browser', 'Navegador de Alfred Workspace') : paneLabels[kind]
   function controls(kind: ToolKind) {
     const minimized = kind === 'terminal' && terminalMinimized
     return <div className="tool-dock-actions">
-      <Button variant="ghost" size="icon" aria-label={`${maximized === kind ? 'Restore' : 'Maximize'} ${paneLabels[kind]}`} aria-pressed={maximized === kind} onClick={() => {
+      <Button variant="ghost" size="icon" aria-label={`${maximized === kind ? t('Restore', 'Restaurar') : t('Maximize', 'Maximizar')} ${label(kind)}`} aria-pressed={maximized === kind} onClick={() => {
         if (minimized) toggle(kind)
         maximize(kind)
       }}>
         {maximized === kind ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
       </Button>
-      <Button variant="ghost" size="icon" aria-label={kind === 'terminal' ? (minimized ? 'Expand Terminal' : 'Minimize Terminal') : `Hide ${paneLabels[kind]}`} aria-expanded={kind === 'terminal' ? !minimized : undefined} onClick={() => toggle(kind)}>
-        {minimized ? <ChevronUp size={15} /> : <Minus size={15} />}
+      <Button variant="ghost" size="icon" aria-label={kind === 'terminal' ? (minimized ? 'Expand Terminal' : 'Minimize Terminal') : `${t('Hide', 'Ocultar')} ${label(kind)}`} aria-expanded={kind === 'terminal' ? !minimized : undefined} onClick={() => toggle(kind)}>
+        {minimized ? <ChevronUp size={15} /> : kind === 'browser' ? <X size={15} /> : <Minus size={15} />}
       </Button>
     </div>
   }
@@ -76,17 +84,18 @@ export function PanelLayout({ chatOptions, pinnedIds, workspaceName, onActiveCha
       <div className="tool-chat-area" hidden={maximized !== null}>
         {leaves.filter((pane) => pane.kind === 'chat').map((pane) => <section key={pane.id} className="pane-content" data-pane-id={pane.id} onFocusCapture={() => setActive(pane.id)}>{content(pane)}</section>)}
       </div>
-      {(['browser', 'git'] as const).map((kind) => {
-        const toolPanes = leaves.filter((pane) => pane.kind === kind)
-        if (!toolPanes.length) return null
-        return <section key={kind} className="tool-side-dock" aria-label={paneLabels[kind]} hidden={!visible[kind] || (maximized !== null && maximized !== kind)}>
-          <div className="tool-dock-heading"><span>{paneLabels[kind]}</span>{controls(kind)}</div>
-          {toolPanes.length > 1 && <div className="tool-tabs" aria-label={`Sessions for ${paneLabels[kind]}`}>
-            {toolPanes.map((pane, index) => <button key={pane.id} onClick={() => setActive(pane.id)} aria-pressed={(toolPanes.find((item) => item.id === active) || toolPanes[0]).id === pane.id}>{paneLabels[kind]} {index + 1}</button>)}
-          </div>}
-          {toolPanes.map((pane) => <div key={pane.id} className="pane-content tool-session" data-pane-id={pane.id} hidden={(toolPanes.find((item) => item.id === active) || toolPanes[0]).id !== pane.id}>{content(pane)}</div>)}
-        </section>
-      })}
+      {(browserShown || browserDock?.tabs.length) ? <section className="tool-side-dock workspace-browser-dock" aria-label={label('browser')} hidden={!browserShown}>
+        <Suspense fallback={<p className="muted">{t('Opening browser…', 'Abriendo navegador…')}</p>}>
+          <WorkspaceBrowser key={workConversation.id} conversationId={workConversation.id}
+            dock={browserDock} shown={browserShown} controls={controls('browser')} />
+        </Suspense>
+      </section> : null}
+      <section className="tool-side-dock" aria-label={label('git')} hidden={!visible.git || (maximized !== null && maximized !== 'git')}>
+        <div className="tool-dock-heading"><span>{label('git')}</span>{controls('git')}</div>
+        <div className="pane-content tool-session"><Suspense fallback={<p className="muted">{t('Opening tool…', 'Abriendo herramienta…')}</p>}>
+          <DelegatedWorkPanel key={workConversation.id} conversation={workConversation} agent={state.agents[workConversation.id]} active={visible.git && (maximized === null || maximized === 'git')} isGit={workIsGit} provider={state.providers.find(item => item.id === workConversation.lastProvider)?.id ?? state.providers[0]?.id} gitDetailsRequest={gitDetailsRequest?.id === workConversation.id ? gitDetailsRequest : undefined} />
+        </Suspense></div>
+      </section>
     </div>
     {terminals.length > 0 && <section className="terminal-dock" aria-label="Terminal" data-minimized={terminalMinimized} hidden={maximized !== null && maximized !== 'terminal'}>
       <div className="tool-dock-heading">

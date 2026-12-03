@@ -1,0 +1,82 @@
+.workspace-browser-dock {
+  flex-basis: max(46%, var(--workspace-side-panel-width));
+}
+.workspace-browser-chrome { background: var(--background); }
+.workspace-browser-chrome .tool-dock-actions { gap: 0; }
+.workspace-browser-tabs {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  gap: 4px;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+.workspace-browser-tabs:empty { display: none; }
+.workspace-browser-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: clamp(108px, 16vw, 210px);
+  border-radius: 6px;
+  padding-inline-end: 2px;
+}
+.workspace-browser-tab[data-selected='true'] { background: var(--accent); }
+.workspace-browser-tab [role='tab'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 6px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}
+.workspace-browser-tab[data-selected='true'] [role='tab'] { color: var(--foreground); }
+.workspace-browser-tab [role='tab'] > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-browser-tab button[data-alfred-button='icon'] {
+  min-width: 24px;
+  width: 24px;
+  height: 26px;
+}
+.browser-toolbar { background: var(--surface); }
+.browser-toolbar > [data-alfred-button='icon'], .browser-external { flex: 0 0 auto; }
+.browser-options { position: relative; }
+.browser-options > label {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  width: max-content;
+  max-width: min(250px, 80vw);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-xs);
+}
+.browser-options > summary, .browser-external {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.browser-options > summary::-webkit-details-marker { display: none; }
+.browser-options > summary:hover, .browser-external:hover { background: var(--accent); }
+@media (max-width: 700px) {
+  .workspace-browser-dock { flex: 1; }
+}

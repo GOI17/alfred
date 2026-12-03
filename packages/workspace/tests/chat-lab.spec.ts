@@ -26,7 +26,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Enter my workspace' })).toHaveCount(0)
   const initial = await state(page)
-  await page.addInitScript(({ project, conversation }) => {
+  await page.evaluate(({ project, conversation }) => {
     localStorage.setItem('alfred.project', project)
     localStorage.setItem('alfred.conversation', conversation)
   }, { project: initial.projects[0].id, conversation: initial.conversations[0].id })
@@ -183,4 +183,108 @@ test('file suggestions keep keyboard selection visible without moving focus', as
   await input.press('Enter')
   await expect(input).toHaveValue('@"src/file-2.ts" ')
   await expect(list).toHaveCount(0)
+})
+
+test('Add to chat supports immediate typing and preserves quotes and their source', async ({ page, isMobile }) => {
+  const initial = await state(page)
+  const project = initial.projects[0]
+  const created = await page.request.post('/api/conversations', {
+    data: { projectId: project.id, workspacePath: project.path },
+  })
+  expect(created.ok()).toBe(true)
+  const { id } = await created.json()
+  await send(page, id, 'Generate a source for the quote cards')
+  await completed(page, id, 1)
+  await page.goto(`/?conversation=${encodeURIComponent(id)}`)
+  const history = page.getByRole('region', { name: 'Conversation history' })
+  const source = history.getByText('Lab response. Streaming completed.', { exact: true })
+  const input = page.getByLabel('Message for Alfred')
+  const pending = page.getByRole('list', { name: 'Pending quotes' })
+  const start = 'Could you', rest = ' explain this?'
+  const prompt = start + rest
+  async function addQuote(text: string) {
+    await source.scrollIntoViewIfNeeded()
+    await source.evaluate((element, excerpt) => {
+      const node = element.firstChild!
+      const start = node.textContent!.indexOf(excerpt)
+      const range = document.createRange()
+      range.setStart(node, start)
+      range.setEnd(node, start + excerpt.length)
+      const selection = window.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }, text)
+    const action = page.getByRole('button', { name: 'Add to chat' })
+    if (isMobile) await action.tap()
+    else await action.click()
+  }
+  await addQuote('Lab response.')
+  await expect(input).toHaveValue('')
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled()
+  await expect(input).toBeFocused()
+  // Type through the current focus; locator.fill() could mask a broken handoff.
+  await page.keyboard.type(start)
+  await expect(input).toHaveValue(start)
+  await addQuote('Streaming completed.')
+  await expect(pending.getByRole('listitem')).toHaveCount(2)
+  await expect(input).toHaveValue(start)
+  await expect(input).toBeFocused()
+  await page.keyboard.type(rest)
+  await expect(input).toHaveValue(prompt)
+  await page.reload()
+  await expect(pending.getByRole('listitem')).toHaveCount(2)
+  await expect(input).toHaveValue(prompt)
+  await pending.getByRole('button', { name: 'Remove quote 1' }).click()
+  await expect(pending.getByRole('listitem')).toHaveCount(1)
+  await expect(pending).toContainText('Streaming completed.')
+  await expect(input).toBeFocused()
+  await pending.getByRole('link', { name: 'View source' }).click()
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe('Streaming completed.')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(pending).toHaveCount(0)
+  const sent = history.locator('article[data-role="user"]').filter({ hasText: prompt })
+  await expect(sent.getByRole('link', { name: 'View source' })).toBeVisible()
+  await expect(sent.locator('blockquote')).toContainText('Streaming completed.')
+  await completed(page, id, 2)
+  await input.press('ArrowUp')
+  await expect(pending.getByRole('listitem')).toHaveCount(1)
+  await expect(input).toHaveValue(prompt)
+})
+
+test('Add to chat stays reachable when scrolling the selected excerpt', async ({ page, isMobile }) => {
+  const initial = await state(page)
+  const excerpt = 'This excerpt stays selected.'
+  initial.conversations[0].messages = [{
+    id: 'scrolling-quote-source', role: 'assistant', createdAt: new Date().toISOString(), notes: [],
+    text: [...Array(24).fill('Paragraph above.'), excerpt, ...Array(24).fill('Paragraph below.')].join('\n\n'),
+  }]
+  await page.route('**/api/state', route => route.fulfill({ json: initial }))
+  await page.route('**/api/events?*', route => route.fulfill({ contentType: 'text/event-stream', body: `id: 1\nevent: state\ndata: ${JSON.stringify(initial)}\n\n` }))
+  await page.reload()
+  const history = page.getByRole('region', { name: 'Conversation history' })
+  const source = history.getByText(excerpt, { exact: true })
+  await source.scrollIntoViewIfNeeded()
+  // Start with enough space on both sides to scroll without clipping the text.
+  await source.evaluate(element => element.scrollIntoView({ block: 'center' }))
+  await source.evaluate(element => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  const action = page.getByRole('button', { name: 'Add to chat', exact: true })
+  await expect(action).toBeVisible()
+  const y = (await action.boundingBox())!.y
+  const originalTop = await history.evaluate(element => element.scrollTop)
+  await history.evaluate(element => { element.scrollTop += 40 })
+  await expect.poll(async () => (await action.boundingBox())?.y ?? y).toBeLessThan(y - 20)
+  await history.evaluate(element => { element.scrollTop = 0 })
+  await expect(action).toBeHidden()
+  await history.evaluate((element, top) => { element.scrollTop = top }, originalTop)
+  await expect(action).toBeVisible()
+  if (isMobile) await action.tap()
+  else await action.click()
+  await expect(page.getByRole('list', { name: 'Pending quotes' })).toContainText(excerpt)
+  await expect(page.getByLabel('Message for Alfred')).toHaveValue('')
 })

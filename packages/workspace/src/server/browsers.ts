@@ -1,6 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright'
 import type { WebSocket } from 'ws'
-import { browserInput } from '../shared/contracts.js'
+import { browserInput, workspaceBrowserUrl } from '../shared/contracts.js'
 
 type Session = {
   context: BrowserContext
@@ -8,7 +8,7 @@ type Session = {
   sockets: Set<WebSocket>
   insecure: boolean
   timer: ReturnType<typeof setInterval>
-  expiry?: ReturnType<typeof setTimeout>
+  initialError?: string
   capturing: boolean
   queue: Promise<unknown>
   streamQueue: Promise<void>
@@ -19,14 +19,13 @@ type Session = {
 }
 export function browserUrl(input: string) {
   const value = input.trim()
-  const url = new URL(
-    /^[a-z][a-z\d+.-]*:/i.test(value) && !/^localhost:\d/i.test(value)
-      ? value
-      : `${/^(localhost|127\.|\[::1\])/.test(value) ? 'http' : 'https'}://${value}`,
-  )
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+  if (!value) throw new Error('Enter a valid web address.')
+  const address = /^[a-z][a-z\d+.-]*:/i.test(value) && !/^localhost:\d/i.test(value)
+    ? value
+    : `${/^(localhost|127\.|\[::1\])/.test(value) ? 'http' : 'https'}://${value}`
+  if (!workspaceBrowserUrl.safeParse(address).success)
     throw new Error('Use an HTTP or HTTPS address without credentials.')
-  return url.href
+  return new URL(address).href
 }
 export class Browsers {
   private browser?: Promise<Browser>
@@ -42,13 +41,15 @@ export class Browsers {
       await this.browser
     ).newContext({ viewport: { width: 1100, height: 760 } })
     const page = await context.newPage()
+    let initialError: string | undefined
     if (initialUrl) {
       try { await page.goto(browserUrl(initialUrl), { waitUntil: 'commit', timeout: 20_000 }) }
-      catch (error) { await context.close(); throw error }
+      catch (error) { initialError = error instanceof Error ? error.message.slice(0, 600) : 'Could not open the page.' }
     }
     const session: Session = {
       context,
       page,
+      initialError,
       sockets: new Set(),
       insecure: false,
       capturing: false,
@@ -92,7 +93,7 @@ export class Browsers {
       const value = {
         type: 'location',
         url: page.url(),
-        title: await page.title(),
+        title: (await page.title()).slice(0, 200),
         insecure: session.insecure,
         ...page.viewportSize(),
       }
@@ -154,23 +155,14 @@ export class Browsers {
     if (!pending) {
       pending = this.create(initialUrl)
       this.sessions.set(id, pending)
-      pending.catch(() => this.sessions.delete(id))
+      void pending.catch(() => { if (this.sessions.get(id) === pending) this.sessions.delete(id) })
     }
     const session = await pending
-    const expireIfIdle = () => {
-      if (initialUrl && !session.closed && !session.sockets.size) {
-        clearTimeout(session.expiry)
-        session.expiry = setTimeout(() => void this.remove(id), 10 * 60_000)
-      }
-    }
-    if (session.closed) return
-    if (socket.readyState !== socket.OPEN) { expireIfIdle(); return }
-    clearTimeout(session.expiry)
+    if (session.closed || socket.readyState !== socket.OPEN) return
     session.sockets.add(socket)
     session.location = undefined
     socket.on('close', () => {
       session.sockets.delete(socket)
-      expireIfIdle()
       void this.syncStream(session)
     })
     const report = (error: unknown) => {
@@ -210,6 +202,7 @@ export class Browsers {
           const page = session.page
           if (message.type === 'navigate') {
             const url = browserUrl(message.url)
+            session.initialError = undefined
             if (message.insecure !== session.insecure) {
               const context = await (
                 await this.browser
@@ -240,6 +233,9 @@ export class Browsers {
         })
         .catch(report)
     })
+    if (session.initialError) socket.send(JSON.stringify({
+      type: 'error', message: session.initialError, url: initialUrl,
+    }))
     void this.location(session)
     await this.syncStream(session)
     // Seed reconnects and additional viewers even if the page is currently static.
@@ -257,7 +253,6 @@ export class Browsers {
     if (!session) return
     session.closed = true
     clearInterval(session.timer)
-    clearTimeout(session.expiry)
     for (const socket of session.sockets) socket.close()
     await this.syncStream(session)
     await session.context.close()

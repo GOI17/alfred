@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
 import { MockLanguageModelV4 } from 'ai/test'
+import { tool, type ModelMessage } from 'ai'
+import { z } from 'zod'
 import { generateWithRecovery, transientError } from '../src/server/chat-recovery.js'
 import { modelContextLimit, contextUsageSchema } from '../src/shared/contracts.js'
 import { workspaceTools } from '../src/server/workspace-files.js'
@@ -63,6 +65,47 @@ it('continues a truncated response with the previous text in context', async () 
   expect(run.text.join('')).toContain('Primera parte.')
   expect(run.text.join('')).toContain('Segunda parte.')
   expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('Primera parte.')
+})
+
+it.each([false, true])('checkpoints completed tool results before another model call (storage failure: %s)', async (fail) => {
+  const histories: ModelMessage[][] = []
+  let executions = 0
+  let calls = 0
+  const model = new MockLanguageModelV4({ doStream: async () => {
+    const step = ++calls
+    if (step > 1) {
+      expect(histories).toHaveLength(step - 1)
+      expect(JSON.stringify(histories.at(-1))).toContain(`result-${step - 1}`)
+    }
+    return { stream: new ReadableStream({ start(controller) {
+      if (step <= 2) controller.enqueue({ type: 'tool-call', toolName: 'fixture', toolCallId: `call-${step}`, input: '{}' })
+      const reason = step <= 2 ? 'tool-calls' : 'stop'
+      controller.enqueue({ type: 'finish', finishReason: { unified: reason, raw: reason }, usage })
+      controller.close()
+    } }) }
+  } })
+  const run = options(model)
+  const generated = generateWithRecovery({
+    ...run.input,
+    tools: { fixture: tool({ inputSchema: z.object({}), execute: async () => `result-${++executions}` }) },
+    checkpoint: async history => {
+      if (fail) throw new Error('Storage unavailable')
+      histories.push(history)
+    },
+  })
+  if (fail) {
+    await expect(generated).rejects.toThrow('Could not save the response checkpoint')
+    expect(calls).toBe(1)
+    expect(executions).toBe(1)
+    expect(run.notices).toEqual([])
+  } else {
+    await generated
+    expect(calls).toBe(3)
+    expect(executions).toBe(2)
+    const resultIds = histories.at(-1)?.flatMap(message => message.role === 'tool'
+      ? message.content.filter(part => part.type === 'tool-result').map(part => part.toolCallId) : [])
+    expect(resultIds).toEqual(['call-1', 'call-2'])
+  }
 })
 
 it('stops after two retries for transient provider failures', async () => {

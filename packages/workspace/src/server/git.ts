@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { workspaceFile } from './workspace-files.js'
 import { runProcess } from '../shared/child-process/run-process.js'
-import type { GitHistory, Project, Worktree } from '../shared/contracts.js'
+import type { GitHistory, GitOverview, Project, Worktree } from '../shared/contracts.js'
 
 async function git(path: string, args: string[]) {
   const result = await runProcess('git', ['-c', 'core.quotepath=false', ...args], path)
@@ -160,6 +160,53 @@ export async function history(path: string, skip = 0): Promise<GitHistory> {
     hasMore: commits.length > 50,
   }
 }
+/** Read-only, scoped summary for the delegated-work inspector; no history walk. */
+export async function overview(path: string): Promise<GitOverview> {
+  const [branch, status, prefixResult, remote, tracking, head, ...numstats] = await Promise.all([
+    runProcess('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], path),
+    git(path, ['--no-optional-locks', 'status', '--porcelain=v1', '--no-renames', '--untracked-files=all', '-z', '--', '.']),
+    git(path, ['rev-parse', '--show-prefix']),
+    git(path, ['remote']),
+    runProcess('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], path),
+    runProcess('git', ['rev-parse', '--verify', 'HEAD'], path),
+    ...[[], ['--cached']].map(flags => git(path, ['diff', ...flags, '--relative', '--no-ext-diff', '--no-textconv', '--numstat', '--no-renames', '-z', '--', '.'])),
+  ])
+  if (status.truncated) throw new Error('This worktree has too many changes for the compact view. Open Git tools for details.')
+  const prefix = prefixResult.stdout.replace(/\n$/, '')
+  const totals = new Map<string, { added: number; removed: number } | null>()
+  if (!numstats.some(result => result.truncated)) for (const result of numstats) {
+    for (const record of result.stdout.split('\0')) {
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(record)
+      if (!match) continue
+      const [, added, removed, file] = match
+      const current = totals.get(file)
+      if (added === '-' || removed === '-' || current === null) totals.set(file, null)
+      else totals.set(file, { added: (current?.added ?? 0) + Number(added), removed: (current?.removed ?? 0) + Number(removed) })
+    }
+  }
+  const byPath = new Map<string, GitOverview['changes'][number]>()
+  for (const entry of status.stdout.split('\0').filter(Boolean)) {
+    const name = entry.slice(3)
+    if (!name.startsWith(prefix)) continue
+    const file = name.slice(prefix.length)
+    const state = entry.slice(0, 2)
+    const previous = byPath.get(file)
+    // A staged deletion can also appear as an untracked file at the same path.
+    const stagedDeletion = (previous?.status === 'D ' && state === '??') || (previous?.status === '??' && state === 'D ')
+    byPath.set(file, { status: stagedDeletion ? 'D?' : state, path: file, lines: /U|AA|DD/.test(state) ? undefined : totals.get(file) ?? undefined })
+  }
+  const [hash, shortHash, author, date, subject] = head.code === 0
+    ? (await git(path, ['log', '-1', '--format=%H%x00%h%x00%an%x00%aI%x00%s%x00', head.stdout.trim(), '--'])).stdout.split('\0')
+    : []
+  return {
+    branch: branch.code === 0 ? branch.stdout.trim() : null,
+    upstream: tracking.code === 0 ? tracking.stdout.trim() : null,
+    remotes: remote.stdout.trim().split('\n').filter(Boolean),
+    latestCommit: hash ? { hash, shortHash, author, date, subject } : null,
+    changes: [...byPath.values()],
+  }
+}
+
 // Count tracked text changes without transferring patches to the closed inspector.
 export async function changeTotals(path: string) {
   const parts = await Promise.all([[], ['--cached']].map(flags => git(path,

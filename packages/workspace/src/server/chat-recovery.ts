@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { streamText, stepCountIs, type LanguageModel, type ModelMessage, type LanguageModelUsage } from 'ai'
+import { streamText, stepCountIs, type LanguageModel, type ModelMessage, type LanguageModelUsage, type ToolSet } from 'ai'
 import { claudeFamilyId, type ModelOptions } from '../shared/reasoning-effort.js'
-import type { workspaceTools } from './workspace-files.js'
+import type { ToolEvent } from './tool-activity.js'
 
 export function openAIOptions({ reasoningEffort, serviceTier }: ModelOptions = {}) {
   return { openai: { store: false, ...(reasoningEffort ? { reasoningEffort, forceReasoning: true } : {}), ...(serviceTier ? { serviceTier } : {}) } }
@@ -42,17 +42,21 @@ export function transientError(error: unknown, depth = 0): boolean {
   return value.cause !== error && value.cause !== undefined && transientError(value.cause, depth + 1)
 }
 
+export class CheckpointError extends Error {
+  constructor(cause: unknown) { super('Could not save the response checkpoint. Review the partial results before continuing.', { cause }) }
+}
+
 /** Continue from completed steps, never replay a tool with an unknown outcome. */
 export async function generateWithRecovery(options: {
   model: LanguageModel
   modelOptions?: ModelOptions
   messages: ModelMessage[]
   system: string
-  tools: ReturnType<typeof workspaceTools> | Pick<ReturnType<typeof workspaceTools>, 'list_directory' | 'read_file'>
+  tools: ToolSet
   signal: AbortSignal
   text: (text: string) => void
-  tool: (name: string) => void
-  usage?: (usage: LanguageModelUsage, callId: string) => void | Promise<void>
+  tool: (event: ToolEvent) => void
+  usage?: (usage: LanguageModelUsage, callId: string, history: ModelMessage[]) => void | Promise<void>
   checkpoint?: (messages: ModelMessage[]) => Promise<void>
   retry: (notice: string) => void
 }) {
@@ -62,7 +66,8 @@ export async function generateWithRecovery(options: {
   const maxContinuations = 50
   while (true) {
     options.signal.throwIfAborted()
-    let completed: ModelMessage[] = []
+    const completed: ModelMessage[] = []
+    let checkpointError: CheckpointError | undefined
     let unfinishedText = ''
     let uncertainTools = false
     let recoverable = false
@@ -73,17 +78,32 @@ export async function generateWithRecovery(options: {
     try {
       const output = streamText({
         model: options.model, messages, system: options.system, tools: options.tools,
-        abortSignal: options.signal, stopWhen: [stepCountIs(12), () => options.signal.aborted],
+        abortSignal: options.signal, stopWhen: [stepCountIs(12), () => options.signal.aborted || !!checkpointError],
         maxOutputTokens: 8192, maxRetries: 0, ...modelRequestOptions(options.model, options.modelOptions),
-        onStepFinish: async ({ response, usage }) => { completed = [...response.messages]; await options.usage?.(usage, `${attemptId}:${stepIndex++}`); await options.checkpoint?.([...messages, ...completed]) },
+        // Apply public activity before step usage and checkpoints snapshot it.
+        onChunk: ({ chunk }) => {
+          if (chunk.type === 'text-delta') options.text(chunk.text)
+          else if (chunk.type === 'tool-call' || chunk.type === 'tool-result' || chunk.type === 'tool-error' || chunk.type === 'tool-output-denied') options.tool(chunk)
+        },
+        onStepEnd: async ({ response, usage }) => {
+          // The SDK supplies only this step's messages, not the earlier steps.
+          const history = [...messages, ...completed, ...response.messages]
+          try {
+            await options.usage?.(usage, `${attemptId}:${stepIndex++}`, history)
+            await options.checkpoint?.(history)
+            completed.push(...response.messages)
+          } catch (error) {
+            // SDK callbacks swallow errors. Stop its internal continuation and
+            // reject explicitly instead of continuing from an unsaved step.
+            checkpointError = new CheckpointError(error)
+          }
+        },
       })
       for await (const part of output.fullStream) {
         if (part.type === 'text-delta') {
           unfinishedText += part.text
-          options.text(part.text)
         } else if (part.type === 'tool-call') {
           uncertainTools = true
-          options.tool(part.toolName)
         } else if (part.type === 'finish-step') {
           unfinishedText = ''
           uncertainTools = false
@@ -91,6 +111,7 @@ export async function generateWithRecovery(options: {
       }
       options.signal.throwIfAborted()
       const reason = await output.finishReason
+      if (checkpointError) throw checkpointError
       if (reason === 'stop') return
       recoverable = ['length', 'tool-calls', 'unknown', 'error'].includes(reason)
       // A normal SDK step/output limit is not a provider failure. Continue it
@@ -105,6 +126,7 @@ export async function generateWithRecovery(options: {
       failure = error
       recoverable = transientError(error)
     }
+    if (checkpointError) throw checkpointError
     if (uncertainTools) throw new Error('Automatic recovery stopped because a tool outcome is unknown. Verify its result before continuing.')
     if (!recoverable) throw failure
     if (continuation) {

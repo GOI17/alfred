@@ -53,6 +53,7 @@ it('streams native model text, persists it, and owns the agent state on the serv
   ])
   expect(JSON.stringify((await new Store(join(root, 'data')).open()).get())).toContain('Una idea propia.')
   expect(model.doStreamCalls[0].prompt.at(-1)?.role).toBe('user')
+  expect(service.state().conversations[0].messages.at(-1)?.delivery).toBeUndefined()
   const measured = service.state().conversations[0].messages.at(-1)?.contextUsage
   expect(measured).toMatchObject({ provider: 'openai', inputTokens: 1, outputTokens: 1 })
   const savedUsage = (await new Store(join(root, 'data')).open()).get().conversations[0].messages.at(-1)!.contextUsage
@@ -63,6 +64,36 @@ it('streams native model text, persists it, and owns the agent state on the serv
   expect(records[0]).toMatchObject({ turnId: savedMessage!.id, purpose: 'response', inputTokens: 1, outputTokens: 1 })
   expect(savedMessage!.segments).toEqual([{ kind: 'result', text: 'Una idea propia.' }])
 })
+it.each(['stop', 'content-filter'] as const)('publishes an explicit delivery only on success (%s)', async reason => {
+  const delivery = { title: 'Revisar saludo', summary: 'El saludo ya es claro.', verification: 'Lectura del archivo', pending: '', files: ['hello.txt', 'hello.txt'] }
+  let step = 0
+  const model = new MockLanguageModelV4({
+    doStream: async () => ({ stream: new ReadableStream({ start(controller) {
+      if (step++ === 0) {
+        controller.enqueue({ type: 'tool-call', toolCallId: 'report', toolName: 'report_delivery', input: JSON.stringify(delivery) })
+        controller.enqueue({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage })
+      } else {
+        if (reason === 'stop') {
+          controller.enqueue({ type: 'text-start', id: 'done' })
+          controller.enqueue({ type: 'text-delta', id: 'done', delta: 'Listo para revisar.' })
+          controller.enqueue({ type: 'text-end', id: 'done' })
+        }
+        controller.enqueue({ type: 'finish', finishReason: { unified: reason, raw: reason }, usage })
+      }
+      controller.close()
+    } }) }),
+  })
+  const { service, conversation, repository, root } = await setup(model)
+  await service.chat.setPermission(conversation.id, 'read-only')
+  await service.chat.start(conversation.id, 'Revisa el saludo', 'openai')
+  await expect.poll(() => service.state().agents[conversation.id]?.status).toBe(reason === 'stop' ? 'idle' : 'error')
+  expect(model.doStreamCalls).toHaveLength(2)
+  const report = reason === 'stop' ? { ...delivery, files: ['hello.txt'], workspacePath: repository } : undefined
+  expect(service.conversation(conversation.id).messages.at(-1)?.delivery).toEqual(report)
+  expect((await new Store(join(root, 'data')).open()).conversation(conversation.id)?.messages.at(-1)?.delivery).toEqual(report)
+  expect(await readFile(join(repository, 'hello.txt'), 'utf8')).toBe('hello\n')
+})
+
 it('does not write until approval and handles multiple requested writes one at a time', async () => {
   let step = 0
   const model = new MockLanguageModelV4({
@@ -100,13 +131,15 @@ it('does not write until approval and handles multiple requested writes one at a
       }),
     }),
   })
-  const { service, conversation, repository } = await setup(model)
+  const { service, conversation, repository, root } = await setup(model)
   await service.chat.start(conversation.id, 'Propón dos archivos', 'openai')
   await expect.poll(() => service.state().agents[conversation.id]?.status).toBe('waiting')
   await expect(readFile(join(repository, 'one.txt'))).rejects.toThrow()
   await expect(readFile(join(repository, 'two.txt'))).rejects.toThrow()
   const first = service.state().agents[conversation.id].approval
   if (!first) throw new Error('Missing first approval')
+  const live = service.state().conversations[0].messages.at(-1)!
+  expect(Object.values(live.toolActivity ?? {})).toContainEqual({ status: 'pending', paths: [first.path] })
   service.chat.decide(conversation.id, first.id, true)
   await expect.poll(() => service.state().agents[conversation.id]?.approval?.id).not.toBe(first.id)
   const second = service.state().agents[conversation.id].approval
@@ -115,6 +148,13 @@ it('does not write until approval and handles multiple requested writes one at a
   await expect.poll(() => service.state().agents[conversation.id]?.status).toBe('idle')
   expect(await readFile(join(repository, first.path), 'utf8')).toBe(`Content for ${first.path}`)
   await expect(readFile(join(repository, second.path))).rejects.toThrow()
+  const saved = (await new Store(join(root, 'data')).open()).conversation(conversation.id)!.messages.at(-1)!
+  expect(saved.notes.filter(note => note === 'Tool: write_file')).toHaveLength(2)
+  expect(Object.values(saved.toolActivity ?? {})).toEqual(expect.arrayContaining([
+    { status: 'succeeded', paths: [first.path], durationMs: expect.any(Number) },
+    { status: 'rejected', paths: [second.path], durationMs: expect.any(Number) },
+  ]))
+  expect(JSON.stringify(saved.toolActivity)).not.toContain('Content for')
   expect(service.conversation(conversation.id).messages.at(-1)?.segments).toEqual([
     { kind: 'activity', text: 'Voy a proponer dos archivos.' },
     { kind: 'result', text: 'Cambios revisados.' },
@@ -420,14 +460,58 @@ for (const uncertain of [false, true]) it(`recovers persisted execution safely (
   await restarted.adapter.legacyBindings!.recover()
   await expect.poll(() => restarted.chat.isRunning(conversation.id)).toBe(false)
   if (uncertain) {
+    const attemptId = restarted.conversation(conversation.id).execution!.partial.id
+    await restarted.chat.start(conversation.id, 'A new request after review', 'openai')
+    expect(await restarted.chat.resume(conversation.id)).toEqual({ ok: false, status: 'blocked', recovery: { reason: 'unknown-tool-outcome', attemptId } })
     expect(model.doStreamCalls).toHaveLength(0)
     expect(restarted.conversation(conversation.id).queuePaused).toBe(true)
     expect(restarted.state().agents[conversation.id].status).toBe('error')
+    expect(await restarted.chat.discardRecovery!(conversation.id, attemptId)).toBe(true)
+    expect(model.doStreamCalls).toHaveLength(0)
+    expect(await restarted.chat.resume(conversation.id)).toEqual({ ok: true, status: 'started' })
+    await expect.poll(() => restarted.chat.isRunning(conversation.id)).toBe(false)
+    expect(model.doStreamCalls).toHaveLength(1)
+    const prompt = JSON.stringify(model.doStreamCalls[0].prompt)
+    expect(prompt).toContain('A new request after review')
+    expect(prompt).toContain('whose effects remain unverified')
+    expect(prompt).not.toContain('Finish the task')
   } else {
     expect(model.doStreamCalls).toHaveLength(1)
     expect(restarted.conversation(conversation.id).messages.at(-1)?.text).toBe('Recovered.')
     expect(restarted.conversation(conversation.id).execution).toBeUndefined()
   }
+})
+
+it('resumes a known file write from its durable tool result without asking for approval again', async () => {
+  let calls = 0
+  const model = new MockLanguageModelV4({ doStream: async () => {
+    const step = ++calls
+    if (step === 2) throw Object.assign(new Error('Provider interrupted'), { statusCode: 401 })
+    return { stream: new ReadableStream({ start(controller) {
+      if (step === 1) controller.enqueue({ type: 'tool-call', toolName: 'write_file', toolCallId: 'write-once',
+        input: JSON.stringify({ path: 'hello.txt', content: 'updated\n' }) })
+      const reason = step === 1 ? 'tool-calls' : 'stop'
+      controller.enqueue({ type: 'finish', finishReason: { unified: reason, raw: reason }, usage })
+      controller.close()
+    } }) }
+  } })
+  const { service, conversation, repository, root } = await setup(model)
+  await service.chat.start(conversation.id, 'Update the greeting', 'openai')
+  await expect.poll(() => service.state().agents[conversation.id]?.status).toBe('waiting')
+  const pending = (await new Store(join(root, 'data')).open()).conversation(conversation.id)
+  expect(pending?.execution?.uncertain).toBe(false)
+  expect(await readFile(join(repository, 'hello.txt'), 'utf8')).toBe('hello\n')
+  service.chat.decide(conversation.id, service.state().agents[conversation.id]!.approval!.id, true)
+  await expect.poll(() => service.chat.isRunning(conversation.id)).toBe(false)
+  const interrupted = (await new Store(join(root, 'data')).open()).conversation(conversation.id)
+  expect(interrupted).toMatchObject({ queuePaused: true, execution: { uncertain: false } })
+  expect(interrupted?.execution?.messages).toContain('File saved: hello.txt')
+  expect(await readFile(join(repository, 'hello.txt'), 'utf8')).toBe('updated\n')
+  expect(await service.chat.resume(conversation.id)).toEqual({ ok: true, status: 'started' })
+  await expect.poll(() => service.chat.isRunning(conversation.id)).toBe(false)
+  expect(calls).toBe(3)
+  expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain('File saved: hello.txt')
+  expect(service.state().agents[conversation.id]?.status).toBe('idle')
 })
 
 it('never recovers explicitly stopped work', async () => {

@@ -1,11 +1,11 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import type { Conversation } from '../../shared/contracts'
+import type { DisplayMessage } from './chat-messages'
 import { useUI } from './ui-preferences'
 
-type Props = { messages: Conversation['messages']; scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; onNavigate: () => void; onLatest: () => void }
+type Props = { messages: readonly DisplayMessage[]; assistantName?: string; scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; onNavigate?: () => void; onLatest: () => void }
 const selector = '.message-slot[data-role="user"], .message-slot[data-role="assistant"]'
-export const MessageNavigation = memo(function MessageNavigation({ messages, scroller, content, onNavigate, onLatest }: Props) {
+export const MessageNavigation = memo(function MessageNavigation({ messages, assistantName = 'Alfred', scroller, content, onNavigate, onLatest }: Props) {
   const { t } = useUI()
   const tooltipId = useId()
   const entries = messages.filter((message) => message.role === 'user' || message.role === 'assistant')
@@ -93,7 +93,7 @@ export const MessageNavigation = memo(function MessageNavigation({ messages, scr
       {entries.map((message, index) => {
         const text = (message.text.trim() || message.attachments?.map((file) => file.name).join(', ') || t('Attachments', 'Adjuntos')).replace(/\s+/g, ' ')
         const excerpt = text.length > 160 ? `${text.slice(0, 157)}…` : text
-        const label = `${index + 1} / ${entries.length} · ${message.role === 'user' ? t('You', 'Tú') : 'Alfred'}: ${excerpt}`
+        const label = `${index + 1} / ${entries.length} · ${message.role === 'user' ? t('You', 'Tú') : assistantName}: ${excerpt}`
         return <button key={message.id} type="button" aria-label={label} aria-describedby={preview?.index === index ? tooltipId : undefined} aria-current={index === active ? 'location' : undefined}
           onMouseEnter={(event) => show(event.currentTarget, label, index)} onMouseLeave={() => setPreview(null)}
           onFocus={(event) => show(event.currentTarget, label, index)} onBlur={() => setPreview(null)}
@@ -109,7 +109,7 @@ export const MessageNavigation = memo(function MessageNavigation({ messages, scr
             if (!viewport || !target) return
             if (index === entries.length - 1) { setPreview(null); onLatest(); return }
             viewport.dispatchEvent(new Event('chat-follow-latest')) // Release any saved reading anchor before jumping.
-            onNavigate()
+            onNavigate?.()
             flushSync(() => target.dispatchEvent(new Event('reveal-message')))
             const tabIndex = target.getAttribute('tabindex')
             target.tabIndex = -1

@@ -34,7 +34,6 @@
 .sidebar .new-conversation { width: 100%; min-height: 42px; margin-bottom: 22px; }
 .sidebar .spaces-heading { padding: 0 9px; letter-spacing: .04em; min-height: 32px; }
 .sidebar .conversation-row { min-height: 40px; }
-.sidebar .conversation-row[data-active='true'] { box-shadow: inset 3px 0 var(--primary); }
 .sidebar .conversation-row[data-active='true'] .conversation-summary { font-weight: 650; }
 @media (forced-colors: active) {
   .sidebar .conversation-row[data-active='true'] { outline: 1px solid Highlight; outline-offset: -1px; }

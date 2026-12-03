@@ -1106,24 +1106,6 @@ form > label + label {
   padding: 7px;
   border-bottom: 1px solid var(--border);
 }
-.browser-security {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ds-space-075, 6px);
-  justify-content: space-between;
-  padding: 5px 10px;
-  font-size: 9px;
-  color: var(--muted);
-}
-.browser-security label {
-  display: flex;
-  gap: var(--ds-space-050, 4px);
-  align-items: center;
-  font-size: 10px;
-}
-.browser-security input {
-  accent-color: var(--primary);
-}
 .browser-error {
   padding: 10px;
   background: var(--danger-surface);
