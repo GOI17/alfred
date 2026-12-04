@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify'
 import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
 import { z } from 'zod'
+import { isPilotLocalHost } from './cloudflare.js'
 
 function matches(left: string, right: string) {
   const a = Buffer.from(left),
@@ -27,10 +28,11 @@ function loadSessions(path?: string) {
   return new Map<string, number>()
 }
 
-export async function authentication(app: FastifyInstance, token?: string, publicOrigin?: string, sessionFile?: string) {
+export async function authentication(app: FastifyInstance, token?: string, originSource?: string | (() => string | undefined), sessionFile?: string, managed = false) {
   if (token !== undefined && !token.trim()) throw new Error('A non-empty server access code is required.')
   await app.register(cookie)
   await app.register(rateLimit, { global: false })
+  const currentOrigin = () => typeof originSource === 'function' ? originSource() : originSource
   let sessions = loadSessions(sessionFile)
   const pairingCodes = new Map<string, number>()
   let desktopCode: { hash: string; expiresAt: number; origin: string } | undefined
@@ -61,8 +63,11 @@ export async function authentication(app: FastifyInstance, token?: string, publi
       .header('X-Frame-Options', 'DENY')
     if (!request.url.startsWith('/api/')) return
     reply.header('Cache-Control', 'no-store')
-    const origin = request.headers.origin
+    const publicOrigin = currentOrigin()
     const remote = publicOrigin && request.headers.host === new URL(publicOrigin).host
+    if (managed && !remote && (!isPilotLocalHost(request.headers.host) || request.headers['cf-connecting-ip']))
+      return reply.code(403).send({ error: 'Host not allowed.' })
+    const origin = request.headers.origin
     const expected = remote ? publicOrigin : `${request.protocol}://${request.headers.host}`
     // Fetch Metadata also covers cross-site browser requests that omit Origin.
     if (request.headers['sec-fetch-site'] === 'cross-site' ||
@@ -80,7 +85,10 @@ export async function authentication(app: FastifyInstance, token?: string, publi
   // Authenticated devices can issue a short-lived, single-use pairing code.
   app.post('/api/connection/pairing', {
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
-  }, async (_request, reply) => {
+  }, async (request, reply) => {
+    const publicOrigin = currentOrigin()
+    if (managed && !isPilotLocalHost(request.headers.host))
+      return reply.code(403).send({ error: 'Generate a pairing code on your computer.' })
     if (!publicOrigin) return reply.code(409).send({ error: 'Public access is not configured.' })
     for (const [key, expires] of pairingCodes) if (expires <= Date.now()) pairingCodes.delete(key)
     if (pairingCodes.size >= 100) return reply.code(429).send({ error: 'Too many pending pairing codes.' })
@@ -97,12 +105,13 @@ export async function authentication(app: FastifyInstance, token?: string, publi
     async (request, reply) => {
       const { code } = z.object({ code: z.string().max(200) }).parse(request.body)
       const pairingKey = sessionKey(code)
+      const publicOrigin = currentOrigin()
       const pairingExpiry = pairingCodes.get(pairingKey)
-      const paired = pairingExpiry !== undefined && pairingExpiry > Date.now()
       const remote = publicOrigin && request.headers.host === new URL(publicOrigin).host
+      const paired = (!managed || remote) && pairingExpiry !== undefined && pairingExpiry > Date.now()
       const origin = remote ? publicOrigin : `${request.protocol}://${request.headers.host}`
       const desktop = desktopCode && desktopCode.expiresAt > Date.now() && desktopCode.origin === origin && matches(pairingKey, desktopCode.hash)
-      if (!(token && matches(code, token)) && !paired && !desktop)
+      if (!(token && (!managed || !remote) && matches(code, token)) && !paired && !desktop)
         return reply.code(401).send({ error: 'Incorrect or expired code.' })
       const next = new Map([...sessions].filter(([, expires]) => expires > Date.now()))
       const previous = request.cookies.alfred_session
