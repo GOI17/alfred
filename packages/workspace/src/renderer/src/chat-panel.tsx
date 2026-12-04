@@ -1,14 +1,14 @@
 import { onLocalFileAttached, type LocalAttachment } from './local-file-attachment'
-import { DisclosureChevron } from './components/ui/icon'
 import { takeMessageNavigation } from './search-message-navigation'
 import { flushSync } from 'react-dom'
-import { memo, useContext, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useContext, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpRight, Square, Ellipsis, Sparkles, X, Mic, Paperclip, AudioWaveform, Bot, SlidersHorizontal } from './components/ui/icon'
-import type { AgentState, Conversation, PublicState, ProviderId } from '../../shared/contracts'
+import type { AgentState, Conversation, PublicState, ProviderId, QueueResumeResult } from '../../shared/contracts'
 import { attachmentMediaType, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES, type Attachment } from '../../shared/attachments'
 import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { ChatRuntimeState, useChatRequest } from './chat-runtime-state'
 import { Button } from './components/ui/button'
+import { Dialog } from './components/ui/dialog'
 import { ApprovalCard } from './approval-card'
 import { useDictation } from './use-dictation'
 import { CommandScope, OpenCommandPalette, workspaceCommands, type WorkspaceCommand } from './command-registry'
@@ -18,59 +18,17 @@ import { VoiceSession } from './voice-session'
 import { ComposerInput } from './composer-input'
 import { ModelPicker } from './model-picker'
 import { SubagentsPanel } from './subagents-panel'
-import { VirtualMessage } from './virtual-message'
+import { MessageList } from './chat-messages'
 import { MessageNavigation } from './message-navigation'
 import { ChatQuotes } from './quote-selection'
+import { joinChatDraft, splitChatDraft } from './chat-quotes'
 import { ContextPermissions } from './context-permissions'
 import { useUI } from './ui-preferences'
 import { useChatReading } from './use-chat-reading'
-import { MessageAttachments } from './message-attachments'
-import './assets/attachments.css'
 import './assets/message-queue.css'
-import './assets/message-phases.css'
 
-// Message rendering must remain available if the connection drops after startup.
-import Markdown from './message-markdown'
 type Props = { conversation: Conversation; state: PublicState; agent?: AgentState; settings: () => void }
 export function ChatPanel(props: Props) { return <ConversationChat key={props.conversation.id} {...props} /> }
-// Stable message references from incremental state updates skip historic Markdown work.
-const ChatMessage = memo(function ChatMessage({ message, conversationId, active }: {
-  message: Conversation['messages'][number]; conversationId: string; active: boolean
-}) {
-  const { t, language } = useUI()
-  return <article className="message" data-role={message.role}>
-            <div className="message-avatar">{message.role === 'user' ? t('You', 'Tú') : 'a·'}</div>
-            <div className="message-content">
-              <div className="message-heading">{message.role === 'user' ? t('You', 'Tú') : t('Assistant', 'Asistente')}<time>{new Date(message.createdAt).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' })}</time></div>
-              {!!message.attachments?.length && <MessageAttachments files={message.attachments} />}
-              {message.role === 'assistant' && message.segments?.length ? <div className="message-phases">
-                {message.segments.some((segment) => segment.kind === 'activity') && <details className="message-activity" open={active ? true : undefined}>
-                  <summary className="workspace-disclosure"><DisclosureChevron />{t('Activity', 'Actividad')}</summary>
-                  {message.segments.filter((segment) => segment.kind === 'activity').map((segment, index) => <div className="markdown message-phase" key={index}><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>)}
-                </details>}
-                {message.segments.filter((segment) => segment.kind !== 'activity').map((segment, index) => <section className="message-result" key={index}>
-                  <h3>{segment.kind === 'result' ? t('Result', 'Resultado') : active ? t('Response in progress', 'Respuesta en curso') : t('Partial response', 'Respuesta parcial')}</h3>
-                  <div className="markdown"><Markdown conversationId={conversationId}>{segment.text}</Markdown></div>
-                </section>)}
-              </div> : <div className="markdown"><Markdown conversationId={conversationId}>{message.text}</Markdown></div>}
-              {message.notes.length > 0 && <details className="tool-notes"><summary className="workspace-disclosure"><DisclosureChevron />{t('Tool log and notices', 'Herramientas y avisos')} · {message.notes.length}</summary>{message.notes.map((note, index) => <p key={index}>{note}</p>)}</details>}
-            </div>
-          </article>
-})
-// Composer updates must not recreate the historic list or its children.
-const MessageList = memo(function MessageList({ messages, conversationId, busy, scroller }: {
-  messages: Conversation['messages']; conversationId: string; busy: boolean; scroller: RefObject<HTMLDivElement | null>
-}) {
-  return messages.map((message, index) => <MessageRow key={message.id} message={message} conversationId={conversationId}
-    active={busy && index === messages.length - 1} scroller={scroller} initial={index >= messages.length - 8} />)
-})
-const MessageRow = memo(function MessageRow({ message, conversationId, active, scroller, initial }: {
-  message: Conversation['messages'][number]; conversationId: string; active: boolean; scroller: RefObject<HTMLDivElement | null>; initial: boolean
-}) {
-  return <VirtualMessage id={message.id} role={message.role} scroller={scroller} initial={initial}>
-    <ChatMessage message={message} conversationId={conversationId} active={active} />
-  </VirtualMessage>
-})
 const emptyQueue: NonNullable<Conversation['queue']> = []
 function ConversationChat({ conversation, state, agent, settings }: Props) {
   const local = !!localWorkspaceRuntime()
@@ -89,12 +47,17 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
   const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false)
   const { t, replyVoice } = useUI()
   const [text, setText] = useState(() => { try { return sessionStorage.getItem(`alfred.draft.${conversation.id}`) || '' } catch { return '' } })
-  const dictation = useDictation(words => setText(current => current + (current && !/\s$/.test(current) ? ' ' : '') + words))
+  const dictation = useDictation(words => setText(current => {
+    const { text, quotes } = splitChatDraft(current)
+    return joinChatDraft(text + (text && !/\s$/.test(text) ? ' ' : '') + words, quotes)
+  }))
   const [voice, setVoice] = useState(false)
   const dictationLabel = dictation.active ? t('Stop dictation', 'Detener dictado') : t('Dictate prompt', 'Dictar prompt')
   const [provider, setProvider] = useState<ProviderId>(conversation.lastProvider || state.providers[0]?.id || 'openai')
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
+  const [confirmRecovery, setConfirmRecovery] = useState<AgentState['recovery']>()
+  const recovery = agent?.recovery
   const { request, perform, blocked: queueAction } = useChatRequest(conversation.id, setError)
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [reading, setReading] = useState(false)
@@ -175,6 +138,22 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
   async function act(path: string, body: object = {}) {
     await perform(path === 'stop' ? 'stop' : 'queue', path, body)
   }
+  async function resumeQueue() {
+    await perform<QueueResumeResult>('resume', 'queue/resume', {}, (result) => {
+      if (result?.ok === true) return
+      if (result?.status === 'paused') return result.detail
+      if (result?.status === 'blocked') return t('The queue is still paused because a tool outcome could not be confirmed.', 'La cola sigue pausada porque no se pudo confirmar el resultado de una herramienta.')
+      throw new Error(t('The server did not confirm the queue state.', 'El servidor no confirmó el estado de la cola.'))
+    })
+  }
+  async function discardRecovery(attemptId: string) {
+    setConfirmRecovery(undefined)
+    await perform<{ ok: boolean }>('discard-recovery', 'queue/discard-recovery', { attemptId }, result => {
+      if (result?.ok === true) return
+      if (result?.ok === false) return t('That attempt is no longer available to discard. Check the current conversation state.', 'Ya no se puede descartar ese intento. Revisa el estado actual de la conversación.')
+      throw new Error(t('The server did not confirm whether the attempt was discarded.', 'El servidor no confirmó si se descartó el intento.'))
+    })
+  }
   async function addFiles(files: File[]) {
     if (readingLock.current || sendLock.current) return
     readingLock.current = true; setReading(true); setError('')
@@ -209,7 +188,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
     finally { readingLock.current = false; setReading(false) }
   }
   function startVoice() {
-    if (local || voice || sending || reading || queueAction) return
+    if (local || voice || sending || reading || queueAction || recovery) return
     if (!configured) { settings(); return }
     if (busy || queue.length) { setError(t('Wait for the current response before starting voice.', 'Espera a que termine la respuesta antes de iniciar /voice.')); return }
     if (!replyVoice.startsWith('openai:') && (!window.speechSynthesis || !window.SpeechSynthesisUtterance)) { setError(t('Spoken replies are unavailable in this browser.', 'Este navegador no admite respuestas en voz alta.')); return }
@@ -276,21 +255,44 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         <ArrowDown size={18} aria-hidden="true" />
       </Button>}
       <ChatQuotes scroller={scroller} disabled={sending} onNavigate={stopFollowing} onAdd={(quote) => {
-        setText(current => `${current}${current.trim() ? '\n\n' : ''}${quote}\n\n`)
-        composer.current?.querySelector('textarea')?.focus({ preventScroll: true })
+        // Commit the quote layout before focusing, but stay in the user's
+        // click/tap so mobile browsers can bring up the keyboard.
+        flushSync(() => setText(current => current ? `${current}\n\n${quote}` : quote))
+        const input = composer.current?.querySelector('textarea')
+        if (input) {
+          input.focus()
+          input.setSelectionRange(input.value.length, input.value.length)
+        }
       }} />
       <MessageNavigation messages={conversation.messages} scroller={scroller} content={messageContent} onNavigate={stopFollowing} onLatest={resumeFollowing} />
     </div>
     <div className="composer-wrap">
       <ChatRuntimeState agent={agent} request={request} />
       {error && <p role="alert" className="error-text">{error}</p>}
-      {agent?.status === 'error' && agent.detail && <p role="alert" className="error-text">{agent.detail}</p>}
-      {!!queue.length && <section className="message-queue" aria-label={t('Queued messages', 'Mensajes en cola')}>
-        <div className="message-queue-heading"><span role="status">{conversation.queuePaused ? t('Queue paused', 'Cola pausada') : t('Queued', 'En cola')} · {queue.length}</span>{!busy && <Button type="button" variant="secondary" size="small" disabled={queueAction || sending} onClick={() => void act('queue/resume')}>{t('Resume queue', 'Reanudar cola')}</Button>}</div>
-        <ol>{queue.map((item) => <li key={item.id}>
-          <span title={item.text || item.attachments.map((file) => file.name).join(', ')}>{item.text || item.attachments.map((file) => file.name).join(', ')}{item.text && item.attachments.length > 0 ? ` · ${item.attachments.length} ${t('attachment(s)', 'adjunto(s)')}` : ''}</span>
-          <Button type="button" variant="secondary" size="icon" aria-label={`${t('Remove from queue', 'Quitar de la cola')}: ${(item.text || item.attachments[0]?.name || t('Message', 'Mensaje')).slice(0, 80)}`} disabled={queueAction || sending} onClick={() => void act('queue/remove', { messageId: item.id })}><X size={14} /></Button>
-        </li>)}</ol>
+      {!recovery && agent?.status === 'error' && agent.detail && !error && <p role="alert" className="error-text">{agent.detail}</p>}
+      {recovery && <section className="message-queue" aria-label={t('Interrupted attempt', 'Intento interrumpido')}>
+        <p role="status">{t('Recovery paused: a tool outcome could not be confirmed. Review the tool log and any changes before continuing.', 'Recuperación pausada: no se pudo confirmar el resultado de una herramienta. Revisa el registro de herramientas y los cambios antes de continuar.')}</p>
+        <Button variant="secondary" size="small" disabled={queueAction || sending} onClick={() => setConfirmRecovery(recovery)}>{t('Discard interrupted attempt', 'Descartar intento interrumpido')}</Button>
+      </section>}
+      <Dialog open={!!confirmRecovery && confirmRecovery.attemptId === recovery?.attemptId} onClose={() => setConfirmRecovery(undefined)}
+        title={t('Discard interrupted attempt?', '¿Descartar el intento interrumpido?')}
+        description={t('Only continue after reviewing the tool log and any changes. Discarding does not undo changes or delete partial results. Queued messages will stay paused.', 'Continúa solo después de revisar el registro de herramientas y los cambios. Descartar no deshace cambios ni borra resultados parciales. Los mensajes en cola seguirán pausados.')}>
+        <div className="dialog-actions">
+          <Button cancelAction variant="secondary" data-dialog-focus onClick={() => setConfirmRecovery(undefined)}>{t('Cancel', 'Cancelar')}</Button>
+          <Button variant="danger" disabled={queueAction || sending} onClick={() => { if (confirmRecovery) void discardRecovery(confirmRecovery.attemptId) }}>{t('Discard attempt', 'Descartar intento')}</Button>
+        </div>
+      </Dialog>
+      {(!!queue.length || (!recovery && conversation.queuePaused)) && <section className="message-queue" aria-label={t('Queued messages', 'Mensajes en cola')}>
+        <div className="message-queue-heading"><span role="status">{conversation.queuePaused ? t('Queue paused', 'Cola pausada') : t('Queued', 'En cola')} · {queue.length}</span>{!busy && !recovery && <Button type="button" variant="secondary" size="small" disabled={queueAction || sending} onClick={() => void resumeQueue()}>{t('Resume queue', 'Reanudar cola')}</Button>}</div>
+        {!!queue.length && <ol>{queue.map((item) => {
+          const { text, quotes } = splitChatDraft(item.text)
+          const preview = text.trim() || quotes.map(({ quote }) => `“${quote.text}”`).join(' · ')
+          const label = preview || item.attachments.map((file) => file.name).join(', ')
+          return <li key={item.id}>
+            <span title={label}>{label}{preview && item.attachments.length > 0 ? ` · ${item.attachments.length} ${t('attachment(s)', 'adjunto(s)')}` : ''}</span>
+            <Button type="button" variant="secondary" size="icon" aria-label={`${t('Remove from queue', 'Quitar de la cola')}: ${(preview || item.attachments[0]?.name || t('Message', 'Mensaje')).slice(0, 80)}`} disabled={queueAction || sending} onClick={() => void act('queue/remove', { messageId: item.id })}><X size={14} /></Button>
+          </li>
+        })}</ol>}
       </section>}
       {voice && <VoiceSession conversation={conversation} provider={provider} agent={agent} engine={dictation.mode} onClose={() => setVoice(false)} />}
       <form style={voice ? { display: 'none' } : undefined} ref={composer} className={`composer${dragging ? ' composer-dragging' : ''}`}
@@ -330,7 +332,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
             {!local && <Button type="button" variant="secondary" size="icon" disabled={sending || dictation.busy} commandIcon={dictation.active ? Square : Mic} aria-label={dictationLabel} title={dictationLabel} aria-pressed={dictation.active} onClick={dictation.toggle}>{dictation.active ? <Square size={15} /> : <Mic size={17} />}</Button>}
             {hasDraft ? <Button type="submit" size="icon" disabled={!canSend} commandIcon={ArrowUp} aria-label={sendLabel} title={sendLabel}><ArrowUp size={19} /></Button>
               : local ? null : busy || sending ? <Button type="button" variant="secondary" size="icon" disabled={queueAction || sending} commandIcon={Square} aria-label={t('Stop response and pause queue', 'Detener respuesta y pausar cola')} onClick={() => void act('stop')}><Square size={15} /></Button>
-              : <Button type="button" variant="secondary" size="icon" disabled={reading || queueAction || !!queue.length} commandIcon={AudioWaveform} aria-label={t('Start voice', 'Iniciar voz')} onClick={startVoice}><AudioWaveform size={17} /></Button>}
+              : <Button type="button" variant="secondary" size="icon" disabled={reading || queueAction || !!queue.length || !!recovery} commandIcon={AudioWaveform} aria-label={t('Start voice', 'Iniciar voz')} onClick={startVoice}><AudioWaveform size={17} /></Button>}
           </div>
         </div>
         {(dictation.active || dictation.notice) && <p role="status">{dictation.active ? t('Dictating…', 'Dictando…') : dictation.notice}</p>}

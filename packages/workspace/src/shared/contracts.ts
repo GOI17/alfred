@@ -48,19 +48,48 @@ export const contextUsageSchema = z.object({
   compactionThresholdSource: z.literal('runtime').optional(),
   reserveTokens: z.number().int().nonnegative().optional(),
 })
+export const deliveryReportSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  summary: z.string().trim().min(1).max(4000),
+  verification: z.string().trim().max(2000),
+  pending: z.string().trim().max(2000),
+  files: z.array(z.string().min(1).max(4000)).max(50),
+})
+export type DeliveryReport = z.infer<typeof deliveryReportSchema>
+
+const activityCount = z.number().int().nonnegative()
+const toolActivitySchema = z.object({
+  status: z.enum(['pending', 'succeeded', 'failed', 'rejected', 'stopped', 'partial', 'deferred', 'unknown']),
+  durationMs: activityCount.optional(),
+  paths: z.array(z.string().max(300)).max(20).optional(),
+  program: z.string().max(40).optional(),
+  capability: z.enum(['terminal', 'mcp']).optional(),
+  mcp: z.string().max(160).optional(),
+  bytes: activityCount.optional(), entries: activityCount.optional(),
+  savedCount: activityCount.optional(),
+  savedPaths: z.array(z.string().max(300)).max(20).optional(),
+  exitCode: z.number().int().nullable().optional(), truncated: z.boolean().optional(),
+  errorCode: z.enum(['ENOENT', 'EACCES', 'EPERM', 'EISDIR', 'ENOTDIR', 'invalid-input']).optional(),
+})
+export type ToolActivity = z.infer<typeof toolActivitySchema>
 export const messageSchema = z.object({
   id: z.string().uuid(), role: z.enum(['user', 'assistant']), text: z.string(),
   createdAt: z.string(), notes: z.array(z.string()).default([]),
+  // Keys are indexes into the append-only notes array. Legacy notes remain readable.
+  toolActivity: z.record(z.string().regex(/^(0|[1-9]\d*)$/), toolActivitySchema).optional(),
   attachments: attachmentsSchema.optional(),
   segments: z.array(z.object({ kind: z.enum(['activity', 'response', 'result']), text: z.string() })).optional(),
   contextUsage: contextUsageSchema.optional(),
   consumedTokens: z.number().int().nonnegative().optional(),
   consumptionIncomplete: z.boolean().optional(),
+  unknownToolOutcome: z.literal(true).optional(),
+  delivery: deliveryReportSchema.extend({ workspacePath: z.string(), reviewedAt: z.string().optional() }).optional(),
+  adjustsDeliveryId: z.string().uuid().optional(),
 })
 export type Message = z.infer<typeof messageSchema>
 export const queuedMessageSchema = z.object({
   id: z.string().uuid(), text: z.string().max(32000), provider: providerId,
-  attachments: attachmentsSchema, createdAt: z.string(),
+  attachments: attachmentsSchema, createdAt: z.string(), adjustsDeliveryId: z.string().uuid().optional(),
 })
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>
 export const conversationSchema = z.object({
@@ -78,7 +107,7 @@ export const conversationSchema = z.object({
   // Private runtime checkpoint; omitted from public state.
   execution: z.object({
     provider: providerId, messages: z.string(), partial: messageSchema,
-    uncertain: z.boolean(),
+    uncertain: z.boolean(), delivery: deliveryReportSchema.optional(),
   }).optional(),
   compaction: z.object({
     summary: z.string(), throughMessageId: z.string().uuid(), createdAt: z.string(),
@@ -108,9 +137,24 @@ export interface Worktree { path: string; branch: string; main: boolean; locked:
 export interface AgentState {
   status: 'idle' | 'running' | 'waiting' | 'error'
   detail?: string
-  approval?: { id: string; path: string; content: string; diff?: string; stale?: boolean }
+  approval?: { id: string; path: string; content: string; kind?: 'browser'; diff?: string; stale?: boolean }
+  recovery?: { reason: 'unknown-tool-outcome'; attemptId: string }
 }
+export type QueueResumeResult =
+  | { ok: true; status: 'started' | 'pending' | 'empty' | 'accepted' }
+  | { ok: false; status: 'paused'; detail: string }
+  | { ok: false; status: 'blocked'; recovery: NonNullable<AgentState['recovery']> }
+export const workspaceBrowserUrl = z.url({ protocol: /^https?$/ }).max(4000).refine((input) => {
+  if (!/^https?:\/\//i.test(input) || [...input].some(character => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127)) return false
+  try {
+    const url = new URL(input)
+    return !url.username && !url.password
+  } catch { return false }
+}, 'Use an HTTP or HTTPS address without credentials.')
+export type BrowserTab = { id: string; label?: string }
+export type BrowserDockState = { tabs: BrowserTab[]; openTabId?: string }
 export interface PublicState {
+  browserDocks?: Record<string, BrowserDockState>
   worktreeVersion: number
   projects: Project[]
   conversations: Conversation[]
@@ -128,6 +172,13 @@ export interface GitHistory {
   commits: GitCommit[]
   changes: { status: string; path: string }[]
   hasMore: boolean
+}
+export interface GitOverview {
+  branch: string | null
+  upstream: string | null
+  remotes: string[]
+  latestCommit: GitCommit | null
+  changes: (GitHistory['changes'][number] & { lines?: { added: number; removed: number } })[]
 }
 export const browserInput = z.discriminatedUnion('type', [
   z.object({ type: z.literal('navigate'), url: z.string().max(4000), insecure: z.boolean().default(false) }),

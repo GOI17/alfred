@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { Activity, Atom, ChevronRight, FileDiff, FileText, FolderOpen, Globe, Link2, Ellipsis, Orbit, PanelRight, Plus, Shapes, Sparkles, Star } from './components/ui/icon'
+import { workspaceBrowserUrl } from '../../shared/contracts'
+import { ChatWebLink } from './chat-web-link'
 import type { AgentState, Conversation, Project } from '../../shared/contracts'
 import { api, errorMessage } from './api'
 import { AttachmentPreview } from './message-attachments'
@@ -9,6 +11,7 @@ import { conversationResources, type ConversationResource } from './conversation
 import { HARNESS_STALE_MS } from './subagents-panel'
 import { liveRefresh } from './live-refresh'
 import { useUI } from './ui-preferences'
+import { ToolActivityNote } from './tool-activity-note'
 import './assets/studio-inspector.css'
 
 const agentIcons = [Atom, Shapes, Orbit, Sparkles, Star]
@@ -36,7 +39,9 @@ export function StudioInspector({ conversation, agent, project, workspaceName, o
   }, [projections.length])
   const resources = useMemo(() => conversationResources(conversation.messages), [conversation.messages])
   const attachments = conversation.messages.flatMap((message) => (message.attachments || []).map((file, index) => ({ ...file, key: `${message.id}:${index}` })))
-  const notes = conversation.messages.flatMap((message) => message.notes.map((text, index) => ({ text, key: `${message.id}:${index}` }))).slice(-30).reverse()
+  const notes = conversation.messages.flatMap((message) => message.notes.map((text, index) => ({
+    text, activity: message.toolActivity?.[index], key: `${message.id}:${index}`,
+  }))).slice(-30).reverse()
   const agents = projections.flatMap((projection) => projection.agents.map((item) => ({ ...item, projection })))
   const folder = conversation.workspacePath.split(/[\\/]/).filter(Boolean).at(-1) || conversation.workspacePath
   const isWorkspace = !!conversation.workspaceGroupId
@@ -58,7 +63,9 @@ export function StudioInspector({ conversation, agent, project, workspaceName, o
     const Icon = item.kind === 'file' ? FileText : new URL(item.target).hostname === 'github.com' ? Link2 : Globe
     const content = <><Icon size={16} aria-hidden="true" /><span>{item.name}</span></>
     return item.kind === 'url'
-      ? <a key={item.target} className="inspector-row inspector-resource" href={item.target} target="_blank" rel="noreferrer" title={item.target}>{content}</a>
+      ? workspaceBrowserUrl.safeParse(item.target).success
+        ? <ChatWebLink key={item.target} className="inspector-row inspector-resource" href={item.target} conversationId={conversation.id} title={item.target}>{content}</ChatWebLink>
+        : <a key={item.target} className="inspector-row inspector-resource" href={item.target} target="_blank" rel="noreferrer" title={item.target}>{content}</a>
       : <button key={item.target} type="button" className="inspector-row inspector-resource" onClick={() => openWorkspaceFile(conversation.id, item.target)} title={item.target}>{content}</button>
   }
   function attachment(file: Attachment & { key: string }) {
@@ -134,7 +141,7 @@ export function StudioInspector({ conversation, agent, project, workspaceName, o
         </section>
         <details className="inspector-activity">
           <summary className="inspector-row"><Activity size={16} aria-hidden="true" /><span>{t('Activity', 'Actividad')}</span><span className="inspector-count">{notes.length}</span><ChevronRight size={13} className="inspector-row-arrow" aria-hidden="true" /></summary>
-          {notes.length ? <ol>{notes.map((note) => <li key={note.key}>{note.text}</li>)}</ol> : <p className="inspector-empty">{t('No activity recorded yet.', 'Todavía no hay actividad registrada.')}</p>}
+          {notes.length ? <ol>{notes.map((note) => <li key={note.key}>{note.activity ? <ToolActivityNote text={note.text} activity={note.activity} /> : note.text}</li>)}</ol> : <p className="inspector-empty">{t('No activity recorded yet.', 'Todavía no hay actividad registrada.')}</p>}
         </details>
         {error && <p role="alert" className="error-text inspector-error">{error}</p>}
       </>}

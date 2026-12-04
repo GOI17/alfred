@@ -515,3 +515,15 @@
     padding-block-start: var(--ds-space-050, 4px);
   }
 }
+
+.delegated-rail-count {
+  min-width: 15px;
+  padding-inline: 3px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+}
+.workspace-right-sidebar .delegated-rail-count { position: absolute; inset: 1px 0 auto auto; }

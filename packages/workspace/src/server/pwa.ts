@@ -36,7 +36,8 @@ export function pwaRoutes(app: FastifyInstance) {
   app.get('/sw.js', async (_request, reply) => reply.header('Cache-Control', 'no-cache').type('application/javascript').send(worker))
   app.get('/manifest.webmanifest', async (_request, reply) => reply.type('application/manifest+json').send({
     id: '/', name: 'Alfred Workspace', short_name: 'Alfred', start_url: '/', scope: '/',
-    display: 'standalone', background_color: '#263c32', theme_color: '#263c32',
+    // Use the light frame as the install/startup fallback, like renderer/index.html.
+    display: 'standalone', background_color: '#F0F2F8', theme_color: '#F0F2F8',
     icons: [{ src: '/pwa-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
   }))
   app.get('/pwa-icon.svg', async (_request, reply) => reply.type('image/svg+xml').send('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="100" fill="#263c32"/><text x="100" y="350" font-size="320" font-family="sans-serif" fill="white">a·</text></svg>'))

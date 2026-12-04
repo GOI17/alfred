@@ -5,16 +5,17 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/tests/chat-controls.html')
 })
 
-test('composer only highlights the focused control', async ({ page }) => {
+test('composer highlights its frame for the prompt and individual controls in the footer', async ({ page }) => {
   const composer = page.locator('form.composer')
-  const border = await composer.evaluate(el => getComputedStyle(el).borderTopColor)
   const input = page.getByRole('textbox', { name: 'Mensaje para Alfred' })
   await input.click()
-  await expect(input).toHaveCSS('outline-style', 'solid')
-  await expect(composer).toHaveCSS('border-top-color', border)
-  await input.press('Tab')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveCSS('outline-style', 'none')
+  await expect(composer).toHaveCSS('outline-style', 'solid')
+  await expect(composer).toHaveCSS('outline-offset', '-2px')
+  await page.keyboard.press('Tab')
+  await expect(composer).toHaveCSS('outline-style', 'none')
   await expect(composer.locator('.composer-footer :focus')).toHaveCSS('outline-style', 'solid')
-  await expect(composer).toHaveCSS('border-top-color', border)
 })
 
 test('preview is keyboard accessible and narrow panels retain drafts without document overflow', async ({ page }) => {

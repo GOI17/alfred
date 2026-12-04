@@ -171,6 +171,9 @@ test('message index has all messages, focus previews and a measured context ring
 })
 
 test('theme and language live in settings, persist and follow system appearance', async ({ page }) => {
+  const themeColor = page.locator('meta[name="theme-color"]')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(themeColor).toHaveAttribute('content', '#F0F2F8')
   await sidebar(page)
   await expect(page.locator('.sidebar select')).toHaveCount(0)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -178,6 +181,7 @@ test('theme and language live in settings, persist and follow system appearance'
   await page.getByRole('combobox', { name: 'Appearance', exact: true }).locator('xpath=ancestor::*[contains(@class, "ads-select__control")]').click()
   await page.getByRole('option', { name: 'Dark', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'dark')
+  await expect(themeColor).toHaveAttribute('content', '#10121A')
   await page.getByRole('combobox', { name: 'Language', exact: true }).locator('xpath=ancestor::*[contains(@class, "ads-select__control")]').click()
   await page.getByRole('option', { name: 'Español', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('lang', 'es')
@@ -185,8 +189,10 @@ test('theme and language live in settings, persist and follow system appearance'
   await page.getByRole('option', { name: 'Sistema', exact: true }).click()
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light')
+  await expect(themeColor).toHaveAttribute('content', '#F0F2F8')
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'dark')
+  await expect(themeColor).toHaveAttribute('content', '#10121A')
   await expect.poll(() => page.evaluate(() => [localStorage.getItem('alfred.theme'), localStorage.getItem('alfred.language')])).toEqual(['system', 'es'])
   await page.getByRole('button', { name: 'Volver al espacio', exact: true }).click()
   await expect(page.getByLabel('Mensaje para Alfred')).toBeVisible()

@@ -39,7 +39,9 @@ it('authenticates subscriptions, sends private alerts, and removes expired subsc
   send.mockRejectedValue({ statusCode: 410 })
   service.chat.notice?.('test-conversation', 'completed')
   await expect.poll(() => service.store.get().pushSubscriptions?.length).toBe(0)
-  expect((await app.inject('/manifest.webmanifest')).json().display).toBe('standalone')
+  expect((await app.inject('/manifest.webmanifest')).json()).toMatchObject({
+    display: 'standalone', background_color: '#F0F2F8', theme_color: '#F0F2F8',
+  })
   expect((await app.inject('/sw.js')).body).toBe(worker)
   expect((await app.inject({ method: 'POST', url: '/api/notifications', headers, payload: { ...subscription, endpoint: 'https://localhost/private' } })).statusCode).toBe(400)
   await app.inject({ method: 'POST', url: '/api/notifications', headers, payload: subscription })

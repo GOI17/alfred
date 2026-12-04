@@ -16,11 +16,38 @@ export function parseQuote(href: string): ChatQuote | null {
     return { messageId: value.messageId, block: value.block, start: value.start, text: value.text }
   } catch { return null }
 }
+// Keep selected Markdown/HTML as literal text, not active links or formatting.
+const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\\`*_{}\[\]()!#|~]/g, '\\$&')
+const quoteBody = (quote: ChatQuote) => `> ${escape(quote.text).split(/\r?\n/).join('\n> ')}\n>\n`
 export function quoteMarkdown(quote: ChatQuote, label: string) {
-  // Keep selected Markdown/HTML as literal text, not active links or formatting.
-  const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\\`*_{}\[\]()!#|~]/g, '\\$&')
-  return `> ${escape(quote.text).split(/\r?\n/).join('\n> ')}\n>\n> [${escape(label)}](${quoteHref(quote)})`
+  return `${quoteBody(quote)}> [${escape(label)}](${quoteHref(quote)})`
 }
+
+type DraftQuote = { quote: ChatQuote; markdown: string }
+export function splitChatDraft(draft: string): { text: string; quotes: DraftQuote[] } {
+  if (!draft.includes(QUOTE_PREFIX)) return { text: draft, quotes: [] }
+  const quotes: DraftQuote[] = []
+  let text = '', cursor = 0
+  for (const match of draft.matchAll(/^> \[[^\n]*\]\((#chat-quote=[^)\s]+)\)$/gm)) {
+    const end = match.index + match[0].length
+    if (end !== draft.length && !draft.startsWith('\n\n', end)) continue
+    const quote = parseQuote(match[1])
+    if (!quote) continue
+    const body = quoteBody(quote)
+    const start = match.index - body.length
+    // Only lift complete, generated quote blocks out of the editable prompt.
+    if (start < cursor || (start !== 0 && draft.slice(start - 2, start) !== '\n\n') || draft.slice(start, match.index) !== body) continue
+    text += draft.slice(cursor, Math.max(cursor, start - 2))
+    quotes.push({ quote, markdown: draft.slice(start, end) })
+    cursor = end + (!text && draft.startsWith('\n\n', end) ? 2 : 0)
+  }
+  return { text: text + draft.slice(cursor), quotes }
+}
+
+export function joinChatDraft(text: string, quotes: DraftQuote[]) {
+  return [text, ...quotes.map(quote => quote.markdown)].filter(Boolean).join('\n\n')
+}
+
 export function quoteRange(root: HTMLElement, quote: ChatQuote): Range | null {
   // Exact offsets distinguish repeated text. Never highlight a different match.
   if (root.textContent?.slice(quote.start, quote.start + quote.text.length) !== quote.text) return null

@@ -1,11 +1,14 @@
 import { ExternalFileAccess, type FileSuggestions } from './external-file-access'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, ClipboardList, Code, Compass, FileSearch, FileText, FolderOpen, Headphones, Plug, Settings, Sparkles, type WorkspaceIcon } from './components/ui/icon'
+import { Bot, ClipboardList, Code, Compass, FileSearch, FileText, FolderOpen, Headphones, MessageSquare, Plug, Settings, Sparkles, X, type WorkspaceIcon } from './components/ui/icon'
+import { Button } from './components/ui/button'
+import { joinChatDraft, quoteHref, splitChatDraft } from './chat-quotes'
 import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { useUI } from './ui-preferences'
 import type { HarnessCatalog, HarnessResource, HarnessSelection } from '../../shared/harnesses'
 import { liveRefresh } from './live-refresh'
+import './assets/chat-quotes.css'
 
 type Suggestion = { name: string; description: string; text: string; icon?: WorkspaceIcon }
 const harnessResourceIcons = {
@@ -20,9 +23,11 @@ type Props = {
   history?: string[]
   harness?: HarnessSelection
 }
-export function ComposerInput({ conversationId, value, onChange, sending, busy, onSend, settings, onVoice, onLocalAttachment, harness, history = [] }: Props) {
+export function ComposerInput({ conversationId, value: draft, onChange: onDraftChange, sending, busy, onSend, settings, onVoice, onLocalAttachment, harness, history = [] }: Props) {
   const { t } = useUI()
   const local = !!localWorkspaceRuntime()
+  const { text: value, quotes } = useMemo(() => splitChatDraft(draft), [draft])
+  const onChange = (text: string) => onDraftChange(joinChatDraft(text, quotes))
   const [harnessResources, setHarnessResources] = useState<{ conversation: string; harness: string; resources: HarnessResource[] }>()
   const [harnessError, setHarnessError] = useState('')
   useEffect(() => {
@@ -143,7 +148,7 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
     const item = items[index]
     if (!item) return
     const start = caret - query.length - (marker === 'directory' ? 0 : 1)
-    if (marker === '/' && item.name === '/voice' && start === 0 && caret === value.length) { onVoice(); return }
+    if (marker === '/' && item.name === '/voice' && start === 0 && caret === value.length && !quotes.length) { onVoice(); return }
     const attachment = marker === '@' && onLocalAttachment
     const inserted = attachment ? '' : item.text
     if (attachment) attachment(item.name)
@@ -158,7 +163,22 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
     })
   }
   const listLabel = marker === 'directory' ? t('Folders', 'Carpetas') : marker === '@' ? t('Project files', 'Archivos del proyecto') : t('Commands', 'Comandos')
-  return <div style={{ position: 'relative' }}>
+  return <>
+    {!!quotes.length && <ul className="composer-quotes" role="list" aria-label={t('Pending quotes', 'Citas pendientes')}>
+      {quotes.map(({ quote }, index) => <li className="composer-quote" key={`${quote.messageId}:${quote.block}:${quote.start}:${index}`}>
+        <MessageSquare size={16} aria-hidden="true" />
+        <div className="composer-quote-content">
+          <a href={quoteHref(quote)}>{t('View source', 'Ver origen')}</a>
+          <blockquote>{quote.text}</blockquote>
+        </div>
+        <Button type="button" variant="ghost" size="icon" command={false} disabled={sending}
+          title={t('Remove quote', 'Quitar cita')} aria-label={`${t('Remove quote', 'Quitar cita')} ${index + 1}`} onClick={() => {
+            onDraftChange(joinChatDraft(value, quotes.filter((_, i) => i !== index)))
+            input.current?.focus({ preventScroll: true })
+          }}><X size={14} aria-hidden="true" /></Button>
+      </li>)}
+    </ul>}
+    <div className="composer-input">
     {open && createPortal(<div className="composer-suggestions" ref={suggestions} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== input.current) { setFocused(false); setDismissed(true) } }} onMouseDown={(event) => { if (!(event.target instanceof HTMLButtonElement)) event.preventDefault() }} style={position}>
       <div className="composer-suggestions-heading">
         <strong>{listLabel}</strong>
@@ -234,10 +254,10 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
           if (element.selectionStart === element.selectionEnd &&
             (!value.includes('\n') || element.selectionStart === (up ? 0 : value.length))) {
             // Snapshot entries so live conversation updates cannot move the cursor.
-            if (historyCursor.current?.value !== value) historyCursor.current = null
+            if (historyCursor.current?.value !== draft) historyCursor.current = null
             let cursor = historyCursor.current
             if (!cursor && up && history.length) {
-              cursor = { entries: [...history], index: history.length, draft: value, value }
+              cursor = { entries: [...history], index: history.length, draft, value: draft }
               historyCursor.current = cursor
             }
             if (cursor) {
@@ -245,8 +265,8 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
               cursor.index = Math.max(0, Math.min(cursor.entries.length, cursor.index + (up ? -1 : 1)))
               const next = cursor.entries[cursor.index] ?? cursor.draft
               cursor.value = next
-              onChange(next)
-              const position = up ? 0 : next.length
+              onDraftChange(next)
+              const position = up ? 0 : splitChatDraft(next).text.length
               setCaret(position); setDismissed(true)
               if (cursor.index === cursor.entries.length) historyCursor.current = null
               requestAnimationFrame(() => element.setSelectionRange(position, position))
@@ -256,5 +276,6 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
         }
         if (event.key === 'Enter' && !event.shiftKey && !matchMedia('(pointer: coarse)').matches) { event.preventDefault(); onSend() }
       }} />
-  </div>
+    </div>
+  </>
 }

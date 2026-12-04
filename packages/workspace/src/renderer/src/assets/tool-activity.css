@@ -1,0 +1,13 @@
+.tool-activity-note {
+  margin: var(--ds-space-075, 6px) 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.tool-activity-note dl {
+  margin: var(--ds-space-050, 4px) 0 var(--ds-space-100, 8px) var(--ds-space-200, 16px);
+  padding-inline-start: var(--ds-space-100, 8px);
+  border-inline-start: 1px solid var(--border);
+}
+.tool-activity-note dt { font-weight: 600; }
+.tool-activity-note dd { margin: 0 0 var(--ds-space-050, 4px); }
+.tool-activity-note dd code { display: block; }
