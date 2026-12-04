@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useRef } from 'react'
 import { EditorState, Compartment } from '@codemirror/state'
 import { EditorView, lineNumbers, keymap } from '@codemirror/view'
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting, LanguageDescription } from '@codemirror/language'
@@ -27,13 +27,15 @@ const vscodeHighlightStyle = HighlightStyle.define(defaultHighlightStyle.specs.m
   ...(spec.color ? { color: vscodeColors[spec.color] ?? spec.color } : {}),
 })))
 
-export default function FileEditor({ path, content, scroll, saveScroll }: { path: string; content: string; scroll: number; saveScroll: (value: number) => void }) {
+export default function FileEditor({ path, content, scroll, saveScroll, onEdit }: { path: string; content: string; scroll: number; saveScroll: (value: number) => void; onEdit?: (text: string) => void }) {
   const host = useRef<HTMLDivElement>(null)
+  const edited = useEffectEvent((text: string) => onEdit?.(text))
+  const editable = !!onEdit
   useEffect(() => {
     const language = new Compartment()
     let disposed = false
     const view = new EditorView({ parent: host.current!, state: EditorState.create({ doc: content, extensions: [
-      EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ 'aria-label': path, tabindex: '0' }),
+      EditorState.readOnly.of(!editable), EditorView.editable.of(editable), EditorView.updateListener.of(update => { if (update.docChanged) edited(update.state.doc.toString()) }), EditorView.contentAttributes.of({ 'aria-label': path, tabindex: '0' }),
       EditorView.lineWrapping,
       lineNumbers(), search(), keymap.of(searchKeymap), syntaxHighlighting(vscodeHighlightStyle), language.of([]),
       EditorView.theme({ '&': { height: '100%', backgroundColor: 'var(--vscode-background)', color: 'var(--vscode-foreground)' }, '.cm-scroller': { overflow: 'auto', fontFamily: 'monospace' }, '.cm-gutters': { backgroundColor: 'var(--vscode-background)', color: 'var(--vscode-line-number)', border: 'none' } }),
@@ -44,6 +46,6 @@ export default function FileEditor({ path, content, scroll, saveScroll }: { path
       void match?.load().then(extension => { if (!disposed) view.dispatch({ effects: language.reconfigure(extension) }) }).catch(() => {})
     }
     return () => { disposed = true; saveScroll(view.scrollDOM.scrollTop); view.destroy() }
-  }, [path, content])
+  }, [path, content, editable])
   return <div className="file-editor" ref={host} />
 }

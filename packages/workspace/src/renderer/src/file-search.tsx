@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Conversation, Project } from '../../shared/contracts'
-import { api, errorMessage } from './api'
+import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { Dialog } from './components/ui/dialog'
 import { Button } from './components/ui/button'
 import { useUI } from './ui-preferences'
@@ -13,12 +13,13 @@ export default function FileSearch({ conversationId, projects, conversations, wo
   conversationId?: string; projects: Project[]; conversations: Conversation[]; worktreeVersion?: number; initialFilter?: SearchKind | 'all'; close: () => void; select: (result: SearchResult) => void
 }) {
   const { t } = useUI()
+  const onDevice = !!localWorkspaceRuntime()
   const id = useId(), input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState(''), [filter, setFilter] = useState<SearchKind | 'all'>(initialFilter)
   const [files, setFiles] = useState<Results>({ files: [], truncated: false })
   const [selected, setSelected] = useState(0), [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const { values: trees, loading: treeLoading, error: treeFailed } = useWorktreeCatalogs(projects, worktreeVersion)
+  const { values: trees, loading: treeLoading, error: treeFailed } = useWorktreeCatalogs(onDevice ? [] : projects, worktreeVersion)
   const treeError = treeFailed ? t('Some worktrees could not be loaded.', 'No se pudieron cargar algunos worktrees.') : ''
   useEffect(() => {
     const controller = new AbortController()
@@ -34,7 +35,7 @@ export default function FileSearch({ conversationId, projects, conversations, wo
   }, [conversationId, query, filter])
   const local = useMemo(() => searchWorkspace(query, projects, conversations, trees), [query, projects, conversations, trees])
   const labels: Record<SearchKind, string> = { files: t('Files (active chat)', 'Archivos (chat activo)'), conversations: t('Conversations', 'Conversaciones'), messages: t('Messages', 'Mensajes'), worktrees: 'Worktrees' }
-  const kinds: SearchKind[] = ['conversations', 'messages', 'worktrees', 'files']
+  const kinds = (['conversations', 'messages', 'worktrees', 'files'] as const).filter(kind => !onDevice || kind !== 'worktrees')
   const active = conversations.find(item => item.id === conversationId)
   const fileResults: SearchResult[] = loading || error ? [] : files.files.slice(0, 50).map(path => {
     const [, memberId, ...parts] = path.split('/')

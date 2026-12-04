@@ -4,7 +4,7 @@ import { CopilotSettings } from './copilot-settings'
 import { useEffect, useState } from 'react'
 import type { Project, ApiProviderId, PublicState } from '../../shared/contracts'
 import { apiProviderId } from '../../shared/contracts'
-import { api, errorMessage } from './api'
+import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { Button } from './components/ui/button'
 import { Input, Select } from './components/ui/input'
 import { Dialog } from './components/ui/dialog'
@@ -75,12 +75,13 @@ const providerLinks: Record<ApiProviderId, string> = {
 // Retain the existing entry point while rendering a dedicated screen, not a dialog.
 export function SettingsDialog({ state, onClose }: { state: PublicState; onClose: () => void }) {
   const { t } = useUI()
+  const local = localWorkspaceRuntime()
   const [provider, setProvider] = useState<ApiProviderId>('openai'), [key, setKey] = useState(''),
-    [model, setModel] = useState(state.providers.find((item) => item.id === 'openai')?.model || ''),
+    [model, setModel] = useState(state.providers.find((item) => item.id === 'openai')?.model || local?.defaultModel || ''),
     [error, setError] = useState(''), [saved, setSaved] = useState(false), [busy, setBusy] = useState(false)
   return <SettingsScreen state={state} onClose={onClose}>
-    <ChatgptSettings state={state} />
-    <CopilotSettings state={state} />
+    {!local && <ChatgptSettings state={state} />}
+    {!local && <CopilotSettings state={state} />}
     <div className="section-label">{t('CONNECT AN API', 'CONECTAR UNA API')}</div>
     <div className="provider-summary">
       {state.providers.map((item) => <span key={item.id} className="badge"><span className="status-dot" data-status="idle" />{providerNames[item.id]} · {item.model}</span>)}
@@ -96,7 +97,7 @@ export function SettingsDialog({ state, onClose }: { state: PublicState; onClose
         const next = apiProviderId.parse(value)
         setProvider(next); setModel(state.providers.find((item) => item.id === next)?.model || ''); setKey(''); setSaved(false)
       }}>
-        {Object.entries(providerNames).filter(([id]) => id !== 'chatgpt' && id !== 'copilot').map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        {Object.entries(providerNames).filter(([id]) => local ? id === 'openai' : id !== 'chatgpt' && id !== 'copilot').map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </Select></label>
       <label>{t('Model ID', 'ID del modelo')}<Input required value={model} onChange={(event) => setModel(event.target.value)} placeholder={t('Model available in your account', 'Modelo disponible en tu cuenta')} /></label>
       <label>{t('API key', 'Clave API')}<Input required type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" placeholder={t('Paste your API key', 'Pega tu clave API')} /></label>

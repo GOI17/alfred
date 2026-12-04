@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { AgentState } from '../../shared/contracts'
-import { api, errorMessage } from './api'
+import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { useUI } from './ui-preferences'
 
 type Operation = 'send' | 'stop' | 'queue'
@@ -21,6 +21,10 @@ export function useChatRequest(conversationId: string, onError: (message: string
       lock.current = false
       return true
     } catch (error) {
+      if (localWorkspaceRuntime()) {
+        // No automatic retry; keep the draft and let the user decide.
+        lock.current = false; setRequest(undefined); onError(errorMessage(error)); return false
+      }
       // Keep the lock: the server may have accepted the operation before disconnecting.
       setRequest({ operation, phase: 'uncertain' })
       onError(errorMessage(error))

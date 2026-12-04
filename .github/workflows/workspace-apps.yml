@@ -104,9 +104,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Install the locked shared renderer toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/workspace-mobile-deps"
+          cp ../../../../packaging/runtime/package{,-lock}.json "$RUNNER_TEMP/workspace-mobile-deps/"
+          npm ci --prefix "$RUNNER_TEMP/workspace-mobile-deps" --include=dev --ignore-scripts --no-audit --no-fund
+          ln -s "$RUNNER_TEMP/workspace-mobile-deps/node_modules" ../../node_modules
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test && npm run build
-      - run: npm exec -- playwright install --with-deps chromium
+      - run: npm exec -- playwright install --with-deps chromium webkit
       - run: npm run test:e2e
 
   android:
@@ -127,6 +133,12 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+      - name: Install the locked shared renderer toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/workspace-mobile-deps"
+          cp ../../../../packaging/runtime/package{,-lock}.json "$RUNNER_TEMP/workspace-mobile-deps/"
+          npm ci --prefix "$RUNNER_TEMP/workspace-mobile-deps" --include=dev --ignore-scripts --no-audit --no-fund
+          ln -s "$RUNNER_TEMP/workspace-mobile-deps/node_modules" ../../node_modules
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run sync -- android
       - run: cd android && ./gradlew --no-daemon :app:assembleDebug
@@ -149,6 +161,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Install the locked shared renderer toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/workspace-mobile-deps"
+          cp ../../../../packaging/runtime/package{,-lock}.json "$RUNNER_TEMP/workspace-mobile-deps/"
+          npm ci --prefix "$RUNNER_TEMP/workspace-mobile-deps" --include=dev --ignore-scripts --no-audit --no-fund
+          ln -s "$RUNNER_TEMP/workspace-mobile-deps/node_modules" ../../node_modules
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run sync -- ios
       - name: Build an iOS Simulator app (no provisioning needed)

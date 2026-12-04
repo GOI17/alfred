@@ -108,7 +108,7 @@ export interface Worktree { path: string; branch: string; main: boolean; locked:
 export interface AgentState {
   status: 'idle' | 'running' | 'waiting' | 'error'
   detail?: string
-  approval?: { id: string; path: string; content: string }
+  approval?: { id: string; path: string; content: string; diff?: string; stale?: boolean }
 }
 export interface PublicState {
   worktreeVersion: number

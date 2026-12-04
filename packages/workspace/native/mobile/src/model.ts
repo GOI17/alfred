@@ -1,11 +1,32 @@
 export type Document = { id: string; name: string; text: string; revision: number }
 export type Proposal = { documentId: string; revision: number; name: string; before: string; after: string; status: 'pending' | 'applied' | 'rejected' }
-export type Message = { id: string; role: 'user' | 'assistant'; text: string; proposal?: Proposal; shared?: string }
-export type Project = { id: string; name: string; documents: Document[]; history: Message[] }
+export type Message = { id: string; role: 'user' | 'assistant'; text: string; proposal?: Proposal; shared?: string; createdAt?: string }
+export type Chat = { id: string; title: string; createdAt: string; history: Message[] }
+export type Project = { id: string; name: string; documents: Document[]; history: Message[]; chats?: Chat[]; createdAt?: string }
+export const DEFAULT_MODEL = 'gpt-4.1-mini'
+
+// Read the original IndexedDB format in place, including pending approvals.
+export function upgradeWorkspace(workspace: Workspace) {
+  for (const project of workspace.projects) {
+    project.createdAt ??= '1970-01-01T00:00:00.000Z'
+    if (!project.chats) {
+      project.chats = project.history.length ? [{ id: project.id, title: project.name, createdAt: project.createdAt, history: project.history }] : []
+      project.history = []
+    }
+    const used = new Set<string>()
+    for (const file of project.documents) {
+      const name = file.name
+      let n = 1
+      while (used.has(file.name)) file.name = `${name} (${++n})`
+      used.add(file.name)
+    }
+  }
+  return workspace
+}
 export type Workspace = { projects: Project[]; model: string }
 export const MAX_FILE_BYTES = 64 * 1024
 export const MAX_MESSAGE = 4000
-export const emptyWorkspace = (): Workspace => ({ projects: [], model: 'gpt-4.1-mini' })
+export const emptyWorkspace = (): Workspace => ({ projects: [], model: DEFAULT_MODEL })
 export const size = (value: string) => new TextEncoder().encode(value).length
 
 export function safeName(name: string) {
@@ -20,6 +41,9 @@ export function checkText(text: string) {
 export function addDocument(project: Project, name: string, text: string) {
   if (project.documents.length >= 50) throw new Error('Límite: 50 archivos por proyecto.')
   const document = { id: crypto.randomUUID(), name: safeName(name), text: checkText(text), revision: 0 }
+  const original = document.name
+  let n = 1
+  while (project.documents.some(file => file.name === document.name)) document.name = `${original} (${++n})`
   project.documents.push(document)
   return document
 }
@@ -31,8 +55,8 @@ export function saveDocument(project: Project, id: string, revision: number, tex
   document.revision += 1
 }
 
-export function resolveProposal(project: Project, messageId: string, apply: boolean) {
-  const proposal = project.history.find(item => item.id === messageId)?.proposal
+export function resolveProposal(project: Project, messageId: string, apply: boolean, history = project.history) {
+  const proposal = history.find(item => item.id === messageId)?.proposal
   if (!proposal || proposal.status !== 'pending') throw new Error('La propuesta ya no está pendiente.')
   if (apply) saveDocument(project, proposal.documentId, proposal.revision, proposal.after)
   proposal.status = apply ? 'applied' : 'rejected'

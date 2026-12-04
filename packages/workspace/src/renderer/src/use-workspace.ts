@@ -3,10 +3,12 @@ import { useCallback, useEffect, useState } from 'react'
 import type { PublicState } from '../../shared/contracts'
 import { retainModelCatalogs } from './model-catalog'
 import { retainWorktreeCatalogs } from './worktree-catalog'
-import { api } from './api'
+import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { useCompletionReading } from './agent-completion'
 
 export function useWorkspace() {
+  const local = localWorkspaceRuntime()
+  const [loadError, setLoadError] = useState('')
   const [state, setState] = useState<PublicState>()
   const [authenticated, setAuthenticated] = useState<boolean>()
   const [streamGeneration, setStreamGeneration] = useState(0)
@@ -19,12 +21,20 @@ export function useWorkspace() {
     retainWorktreeCatalogs(next)
     setState(next)
     setAuthenticated(true)
-  }, [])
+    setLoadError('')
+    if (local) setConnected(true)
+  }, [local])
   useEffect(() => {
-    void refresh().catch(() => { retainModelCatalogs(); retainWorktreeCatalogs(); setAuthenticated(false) })
-  }, [refresh])
+    const reload = () => { void refresh().catch((error) => {
+      retainModelCatalogs(); retainWorktreeCatalogs(); setAuthenticated(false)
+      if (local) { setConnected(false); setLoadError(errorMessage(error)) }
+    }) }
+    const unsubscribe = local?.subscribe(reload)
+    reload()
+    return unsubscribe
+  }, [refresh, local])
   useEffect(() => {
-    if (!authenticated) return
+    if (!authenticated || local) return
     let revision = 0
     let current: PublicState | undefined
     const events = new EventSource('/api/events?incremental=1')
@@ -66,6 +76,6 @@ export function useWorkspace() {
       window.removeEventListener('online', reconnect)
       events.close()
     }
-  }, [authenticated, streamGeneration])
-  return { state, authenticated, connected, refresh }
+  }, [authenticated, streamGeneration, local])
+  return { state, authenticated, connected, refresh, loadError }
 }

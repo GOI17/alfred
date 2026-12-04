@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addDocument, checkText, parseReply, resolveProposal, saveDocument } from '../src/model.ts'
+import { addDocument, checkText, parseReply, resolveProposal, saveDocument, upgradeWorkspace } from '../src/model.ts'
 
 const makeProject = () => ({ id: 'project', name: 'Demo', documents: [], history: [] })
 const reply = (answer, replacement, finish_reason = 'stop') => ({ choices: [{ finish_reason, message: { content: JSON.stringify({ answer, replacement }) } }] })
@@ -39,4 +39,20 @@ test('provider cannot write without an attachment or use incomplete/invalid text
   assert.throws(() => parseReply(reply('Hola', 3), doc), /no devolvió/)
   assert.throws(() => checkText('a\0b'), /Solo texto/)
   assert.throws(() => checkText('é'.repeat(32769)), /64 KiB/)
+})
+
+
+test('the original mobile database opens without losing files, conversations or decisions', () => {
+  const project = makeProject()
+  const file = addDocument(project, 'note.txt', 'before')
+  project.history.push({ id: 'pending', role: 'assistant', ...parseReply(reply('Sugerencia', 'after'), file) })
+  const workspace = { model: 'gpt-4.1-mini', projects: [project] }
+  upgradeWorkspace(workspace)
+  const chat = project.chats[0]
+  assert.equal(chat.id, project.id)
+  assert.equal(chat.history[0].proposal.status, 'pending')
+  assert.equal(file.text, 'before')
+  assert.deepEqual(upgradeWorkspace(workspace).projects[0].chats, [chat])
+  resolveProposal(project, 'pending', true, chat.history)
+  assert.equal(file.text, 'after')
 })

@@ -2,7 +2,7 @@ import { ExternalFileAccess, type FileSuggestions } from './external-file-access
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, ClipboardList, Code, Compass, FileSearch, FileText, FolderOpen, Headphones, Plug, Settings, Sparkles, type WorkspaceIcon } from './components/ui/icon'
-import { api, errorMessage } from './api'
+import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { useUI } from './ui-preferences'
 import type { HarnessCatalog, HarnessResource, HarnessSelection } from '../../shared/harnesses'
 import { liveRefresh } from './live-refresh'
@@ -16,11 +16,13 @@ type Props = {
   conversationId: string; value: string; onChange: (value: string) => void
   sending: boolean; busy: boolean; onSend: () => void; settings: () => void
   onVoice: () => void
+  onLocalAttachment?: (path: string) => void
   history?: string[]
   harness?: HarnessSelection
 }
-export function ComposerInput({ conversationId, value, onChange, sending, busy, onSend, settings, onVoice, harness, history = [] }: Props) {
+export function ComposerInput({ conversationId, value, onChange, sending, busy, onSend, settings, onVoice, onLocalAttachment, harness, history = [] }: Props) {
   const { t } = useUI()
+  const local = !!localWorkspaceRuntime()
   const [harnessResources, setHarnessResources] = useState<{ conversation: string; harness: string; resources: HarnessResource[] }>()
   const [harnessError, setHarnessError] = useState('')
   useEffect(() => {
@@ -41,7 +43,7 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
     { name: '/voice', icon: Headphones, description: t('Start a spoken conversation', 'Iniciar conversación hablada'), text: '/voice' },
     { name: '/settings', icon: Settings, description: t('Open settings', 'Abrir ajustes'), text: '' },
     ...(harnessResources?.conversation === conversationId && harnessResources.harness === harness?.id ? harnessResources.resources.map((resource) => ({ name: resource.invocation!, description: resource.description, text: resource.invocation + ' ', icon: harnessResourceIcons[resource.kind] })) : []),
-  ]
+  ].filter(command => !local || (command.name !== '/cd' && command.name !== '/voice'))
   const historyCursor = useRef<{ entries: string[]; index: number; draft: string; value: string } | null>(null)
   useEffect(() => { historyCursor.current = null }, [conversationId, sending])
   const input = useRef<HTMLTextAreaElement>(null)
@@ -55,13 +57,14 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
     resize()
     // Observe width only: height changes from auto-sizing must not loop.
     let width = element.getBoundingClientRect().width
+    let frame = 0
     const observer = new ResizeObserver(() => {
       const next = element.getBoundingClientRect().width
-      if (next !== width) { width = next; resize() }
+      if (next !== width) { width = next; cancelAnimationFrame(frame); frame = requestAnimationFrame(resize) }
     })
     observer.observe(element)
     window.addEventListener('resize', resize)
-    return () => { observer.disconnect(); window.removeEventListener('resize', resize) }
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); window.removeEventListener('resize', resize) }
   }, [value])
   const suggestions = useRef<HTMLDivElement>(null)
   const suggestionScroll = useRef<HTMLDivElement>(null)
@@ -76,7 +79,7 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
   const currentSearch = useRef('')
   const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(value.slice(0, caret))
   const fileMatch = /(?:^|\s)@([^\s@]*)$/.exec(value.slice(0, caret))
-  const directoryMatch = /^\/cd[ \t]+([^\n]*)$/.exec(value.slice(0, caret))
+  const directoryMatch = !local && /^\/cd[ \t]+([^\n]*)$/.exec(value.slice(0, caret))
   const marker = directoryMatch ? 'directory' : fileMatch ? '@' : match?.[1]
   const query = directoryMatch ? directoryMatch[1] : fileMatch ? fileMatch[1] : match?.[2] || ''
   const open = focused && !dismissed && !sending && !!marker
@@ -141,14 +144,17 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
     if (!item) return
     const start = caret - query.length - (marker === 'directory' ? 0 : 1)
     if (marker === '/' && item.name === '/voice' && start === 0 && caret === value.length) { onVoice(); return }
-    onChange(value.slice(0, start) + item.text + value.slice(caret))
-    setCaret(start + item.text.length)
+    const attachment = marker === '@' && onLocalAttachment
+    const inserted = attachment ? '' : item.text
+    if (attachment) attachment(item.name)
+    onChange(value.slice(0, start) + inserted + value.slice(caret))
+    setCaret(start + inserted.length)
     setSelected(0)
     setDismissed(!(marker === '/' && item.name === '/cd'))
     if (item.name === '/settings' && marker === '/') { settings(); return }
     requestAnimationFrame(() => {
       input.current?.focus()
-      input.current?.setSelectionRange(start + item.text.length, start + item.text.length)
+      input.current?.setSelectionRange(start + inserted.length, start + inserted.length)
     })
   }
   const listLabel = marker === 'directory' ? t('Folders', 'Carpetas') : marker === '@' ? t('Project files', 'Archivos del proyecto') : t('Commands', 'Comandos')
@@ -189,9 +195,9 @@ export function ComposerInput({ conversationId, value, onChange, sending, busy, 
         {(marker === '@' || marker === 'directory') && result.key === key && result.truncated && <small>{t('List truncated; type a path to narrow the search.', 'Lista truncada; escribe una ruta para acotar la búsqueda.')}</small>}
       </div>
     </div>, document.body)}
-    <textarea ref={input} className="textarea" aria-label={t('Message for Alfred', 'Mensaje para Alfred')} value={value} readOnly={sending} aria-busy={sending}
+    <textarea ref={input} className="textarea" aria-label={t('Message for Alfred', 'Mensaje para Alfred')} value={value} maxLength={local ? 4000 : undefined} readOnly={sending} aria-busy={sending}
       aria-autocomplete="list" aria-controls={open ? id : undefined} aria-expanded={open} aria-activedescendant={open && items.length ? `${id}-${active}` : undefined}
-      placeholder={busy ? t('Type to queue a message…', 'Escribe para poner un mensaje en cola…') : t('Type / for commands or @ for files…', 'Escribe / para comandos o @ para archivos…')} rows={2}
+      placeholder={!local && busy ? t('Type to queue a message…', 'Escribe para poner un mensaje en cola…') : t('Type / for commands or @ for files…', 'Escribe / para comandos o @ para archivos…')} rows={2}
       onFocus={() => { setFocused(true); setDismissed(false) }} onBlur={(event) => { if (!suggestions.current?.contains(event.relatedTarget)) { setFocused(false); setDismissed(true) } }}
       onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
       onChange={(event) => { onChange(event.target.value); setCaret(event.target.selectionStart); setDismissed(false); setSelected(0) }}

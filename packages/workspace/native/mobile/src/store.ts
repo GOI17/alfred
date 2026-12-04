@@ -1,4 +1,4 @@
-import { emptyWorkspace, size, type Workspace } from './model.ts'
+import { emptyWorkspace, upgradeWorkspace, size, type Workspace } from './model.ts'
 
 const STORE = 'workspace'
 let database: Promise<IDBDatabase> | undefined
@@ -24,7 +24,7 @@ export async function transact(change?: (workspace: Workspace) => void): Promise
     let current: Workspace
     let failure: unknown
     read.onsuccess = () => {
-      current = read.result ?? emptyWorkspace()
+      current = upgradeWorkspace(read.result ?? emptyWorkspace())
       if (!change) return
       try {
         change(current)

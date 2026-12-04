@@ -1,3 +1,4 @@
+import { onLocalFileAttached, type LocalAttachment } from './local-file-attachment'
 import { DisclosureChevron } from './components/ui/icon'
 import { takeMessageNavigation } from './search-message-navigation'
 import { flushSync } from 'react-dom'
@@ -5,7 +6,7 @@ import { memo, useContext, useId, useCallback, useEffect, useLayoutEffect, useMe
 import { ArrowDown, ArrowUp, ArrowUpRight, Square, Ellipsis, Sparkles, X, Mic, Paperclip, AudioWaveform, Bot, SlidersHorizontal } from './components/ui/icon'
 import type { AgentState, Conversation, PublicState, ProviderId } from '../../shared/contracts'
 import { attachmentMediaType, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES, type Attachment } from '../../shared/attachments'
-import { errorMessage } from './api'
+import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { ChatRuntimeState, useChatRequest } from './chat-runtime-state'
 import { Button } from './components/ui/button'
 import { ApprovalCard } from './approval-card'
@@ -72,6 +73,16 @@ const MessageRow = memo(function MessageRow({ message, conversationId, active, s
 })
 const emptyQueue: NonNullable<Conversation['queue']> = []
 function ConversationChat({ conversation, state, agent, settings }: Props) {
+  const local = !!localWorkspaceRuntime()
+  const [online, setOnline] = useState(navigator.onLine)
+  const [localAttachment, setLocalAttachment] = useState<LocalAttachment>()
+  useEffect(() => {
+    if (!local) return
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update); window.addEventListener('offline', update)
+    const unsubscribe = onLocalFileAttached(conversation.id, file => { setLocalAttachment(file); setAttachments([]) })
+    return () => { unsubscribe(); window.removeEventListener('online', update); window.removeEventListener('offline', update) }
+  }, [local, conversation.id])
   const commandId = useId()
   const openCommands = useContext(OpenCommandPalette)
   const [localCommands, setLocalCommands] = useState<WorkspaceCommand[]>()
@@ -136,7 +147,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
     .map(message => message.text).filter(text => text.trim()), [conversation.messages, queue])
   const configured = state.providers.some((item) => item.id === provider)
   const hasDraft = !!text.trim() || !!attachments.length
-  const canSend = !sending && !reading && !queueAction && hasDraft
+  const canSend = (!local || (online && !!text.trim() && !busy)) && !sending && !reading && !queueAction && hasDraft
   useEffect(() => { try { sessionStorage.setItem(`alfred.draft.${conversation.id}`, text) } catch { /* Storage may be unavailable. */ } }, [conversation.id, text])
   function scrollToLatest() { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight }
   const resumeFollowing = useCallback(() => {
@@ -153,9 +164,13 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
   useLayoutEffect(() => {
     const element = scroller.current, content = messageContent.current
     if (!element || !content) return
-    const observer = new ResizeObserver(() => { if (follow.current) scrollToLatest() })
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => { if (follow.current) scrollToLatest() })
+    })
     observer.observe(element); observer.observe(content)
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
   }, [])
   async function act(path: string, body: object = {}) {
     await perform(path === 'stop' ? 'stop' : 'queue', path, body)
@@ -164,6 +179,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
     if (readingLock.current || sendLock.current) return
     readingLock.current = true; setReading(true); setError('')
     try {
+      if (local && (files.length + attachments.length + Number(!!localAttachment) > 1 || files.some(file => file.size > 64 * 1024))) throw new Error(t('Attach one UTF-8 file of up to 64 KiB.', 'Adjunta un archivo UTF-8 de hasta 64 KiB.'))
       if (files.length + attachments.length > MAX_ATTACHMENTS) throw new Error(t('You can attach up to 4 files per message.', 'Puedes adjuntar hasta 4 archivos por mensaje.'))
       const existingSize = attachments.reduce((sum, file) => sum + atob(file.data).length, 0)
       if (existingSize + files.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_ATTACHMENT_BYTES) throw new Error(t('Attachments cannot exceed 4 MB per message.', 'Los adjuntos no pueden superar 4 MB por mensaje.'))
@@ -172,6 +188,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         if (!file.size || file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name}: ${t('the file must be between 1 byte and 2 MB.', 'el archivo debe tener entre 1 byte y 2 MB.')}`)
         const mediaType = attachmentMediaType(file.name, file.type)
         if (file.name.length > 255) throw new Error(t('The file name is too long.', 'El nombre del archivo es demasiado largo.'))
+        if (local && mediaType !== 'text/plain') throw new Error(t('Attach a UTF-8 text file.', 'Adjunta un archivo de texto UTF-8.'))
         if (mediaType === 'text/plain') {
           const bytes = new Uint8Array(await file.arrayBuffer())
           if (bytes.includes(0)) throw new Error(`${file.name}: ${t('not a text file.', 'no es un archivo de texto.')}`)
@@ -192,14 +209,14 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
     finally { readingLock.current = false; setReading(false) }
   }
   function startVoice() {
-    if (voice || sending || reading || queueAction) return
+    if (local || voice || sending || reading || queueAction) return
     if (!configured) { settings(); return }
     if (busy || queue.length) { setError(t('Wait for the current response before starting voice.', 'Espera a que termine la respuesta antes de iniciar /voice.')); return }
     if (!replyVoice.startsWith('openai:') && (!window.speechSynthesis || !window.SpeechSynthesisUtterance)) { setError(t('Spoken replies are unavailable in this browser.', 'Este navegador no admite respuestas en voz alta.')); return }
     dictation.cancel(); setError(''); setText(''); setVoice(true)
   }
   async function send() {
-    if (voice) return
+    if (voice || (local && (!online || busy || !text.trim()))) return
     if (text.trim() === '/voice') { startVoice(); return }
     if ((!text.trim() && !attachments.length) || readingLock.current || sendLock.current || queueAction) return
     if (!configured && !/^\/cd(?:\s|$)/.test(text.trim())) { settings(); return }
@@ -207,14 +224,14 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
     dictation.cancel()
     sendLock.current = true; setSending(true); setError(''); scroller.current?.dispatchEvent(new Event('chat-follow-latest')); follow.current = true; setAwayFromLatest(false); scrollToLatest()
     try {
-      if (await perform('send', 'messages', { text, provider, attachments, mode: 'queue' })) {
-        setText(''); setAttachments([])
+      if (await perform('send', 'messages', { text, provider, attachments, mode: 'queue', ...(localAttachment ? { localAttachment } : {}) })) {
+        setText(''); setAttachments([]); setLocalAttachment(undefined)
       }
     } catch (error) { setError(errorMessage(error)) }
     finally { sendLock.current = false; setSending(false) }
   }
   const latestLabel = t('Back to latest', 'Volver a lo más reciente')
-  const sendLabel = busy || queue.length || conversation.queuePaused ? t('Queue message', 'Poner mensaje en cola') : t('Send message', 'Enviar mensaje')
+  const sendLabel = !local && (busy || queue.length || conversation.queuePaused) ? t('Queue message', 'Poner mensaje en cola') : t('Send message', 'Enviar mensaje')
   const voiceSettingsDisabled = voice || sending || dictation.active || dictation.busy
   const commands = useRef({ voiceSettingsDisabled, voice, sending, reading, t })
   useLayoutEffect(() => { commands.current = { voiceSettingsDisabled, voice, sending, reading, t } })
@@ -222,7 +239,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
     const scope = conversation.id
     const voiceId = `${commandId}-voice-settings`, filesId = `${commandId}-add-files`
     const removeVoice = workspaceCommands.register(voiceId, {
-      scope, available: () => !!composer.current?.getClientRects().length,
+      scope, available: () => !local && !!composer.current?.getClientRects().length,
       command: () => ({ id: voiceId, label: commands.current.t('Voice settings', 'Ajustes de voz'), icon: SlidersHorizontal,
         disabled: commands.current.voiceSettingsDisabled, run: () => setVoiceSettingsOpen(true) }),
     })
@@ -232,7 +249,7 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         disabled: commands.current.voice || commands.current.sending || commands.current.reading, run: () => fileInput.current?.click() }),
     })
     return () => { removeVoice(); removeFiles() }
-  }, [commandId, conversation.id])
+  }, [commandId, conversation.id, local])
   return <CommandScope.Provider value={conversation.id}><div className="chat-panel">
     <div className="message-history">
       <div className="messages" ref={scroller} tabIndex={0} role="region" aria-label={t('Conversation history', 'Historial de conversación')} onScroll={() => {
@@ -288,11 +305,15 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         }}
         onSubmit={(event) => { event.preventDefault(); void send() }}>
         {dragging && <div className="attachment-drop-hint">{t('Drop files to attach them', 'Suelta archivos para adjuntarlos')}</div>}
+        {localAttachment && <div className="attachment-list"><span className="attachment-chip"><Paperclip size={14} /><span>{localAttachment.path}</span><button type="button" disabled={sending} aria-label={t('Remove attachment', 'Quitar adjunto')} onClick={() => setLocalAttachment(undefined)}><X size={14} /></button></span></div>}
+        {local && (localAttachment || !!attachments.length) && <p className="field-note">{t('Sending shares this file with OpenAI for this message only.', 'Al enviar, compartirás este archivo con OpenAI solo para este mensaje.')}</p>}
         {!!attachments.length && <div className="attachment-list" aria-label={t('Pending attachments', 'Adjuntos pendientes')}>
           {attachments.map((file, index) => <span className="attachment-chip" key={index}><Paperclip size={14} /><span title={file.name}>{file.name}</span><button type="button" disabled={sending || reading} aria-label={`${t('Remove', 'Quitar')} ${file.name}`} onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}><X size={14} /></button></span>)}
         </div>}
         <div className="composer-prompt-row">
-          <ComposerInput onVoice={startVoice} history={history} conversationId={conversation.id} harness={conversation.harness} value={text} onChange={setText} sending={sending} busy={busy} onSend={() => void send()} settings={settings} />
+          <ComposerInput onVoice={startVoice} onLocalAttachment={local ? (path) => {
+            void api<{ revision: number }>(`/conversations/${conversation.id}/viewer/content?path=${encodeURIComponent(path)}`).then(({ revision }) => { setAttachments([]); setLocalAttachment({ path, revision }) }, error => setError(errorMessage(error)))
+          } : undefined} history={history} conversationId={conversation.id} harness={conversation.harness} value={text} onChange={setText} sending={sending} busy={busy} onSend={() => void send()} settings={settings} />
           <Button type="button" variant="ghost" size="icon" command={false} data-composer-commands aria-haspopup="dialog" aria-label={t('Open command palette', 'Abrir paleta de comandos')} title={t('Open command palette', 'Abrir paleta de comandos')} onClick={() => {
             if (openCommands) openCommands(conversation.id)
             else setLocalCommands(workspaceCommands.commands(conversation.id))
@@ -300,15 +321,15 @@ function ConversationChat({ conversation, state, agent, settings }: Props) {
         </div>
         <div className="composer-footer">
           <input ref={fileInput} type="file" multiple hidden onChange={(event) => { void addFiles(Array.from(event.target.files || [])); event.target.value = '' }} />
-          <div className="attachment-controls">
+          {!local && <div className="attachment-controls">
             <span className="composer-agent" data-control="context-control" title={t('Runs through the configured agent integration', 'Se ejecuta mediante la integración de agente configurada')}><Bot size={15} aria-hidden="true" /><span>{t('Agent', 'Agente')}</span></span>
             <ContextPermissions conversation={conversation} state={state} provider={provider} busy={busy || sending || queueAction} />
-          </div>
+          </div>}
           <div className="queue-send-actions">
             <ModelPicker state={state} provider={provider} onSelect={setProvider} settings={settings} disabled={sending} />
-            <Button type="button" variant="secondary" size="icon" disabled={sending || dictation.busy} commandIcon={dictation.active ? Square : Mic} aria-label={dictationLabel} title={dictationLabel} aria-pressed={dictation.active} onClick={dictation.toggle}>{dictation.active ? <Square size={15} /> : <Mic size={17} />}</Button>
+            {!local && <Button type="button" variant="secondary" size="icon" disabled={sending || dictation.busy} commandIcon={dictation.active ? Square : Mic} aria-label={dictationLabel} title={dictationLabel} aria-pressed={dictation.active} onClick={dictation.toggle}>{dictation.active ? <Square size={15} /> : <Mic size={17} />}</Button>}
             {hasDraft ? <Button type="submit" size="icon" disabled={!canSend} commandIcon={ArrowUp} aria-label={sendLabel} title={sendLabel}><ArrowUp size={19} /></Button>
-              : busy || sending ? <Button type="button" variant="secondary" size="icon" disabled={queueAction || sending} commandIcon={Square} aria-label={t('Stop response and pause queue', 'Detener respuesta y pausar cola')} onClick={() => void act('stop')}><Square size={15} /></Button>
+              : local ? null : busy || sending ? <Button type="button" variant="secondary" size="icon" disabled={queueAction || sending} commandIcon={Square} aria-label={t('Stop response and pause queue', 'Detener respuesta y pausar cola')} onClick={() => void act('stop')}><Square size={15} /></Button>
               : <Button type="button" variant="secondary" size="icon" disabled={reading || queueAction || !!queue.length} commandIcon={AudioWaveform} aria-label={t('Start voice', 'Iniciar voz')} onClick={startVoice}><AudioWaveform size={17} /></Button>}
           </div>
         </div>

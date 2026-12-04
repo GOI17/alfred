@@ -1,9 +1,20 @@
+export interface LocalWorkspaceRuntime {
+  request(path: string, body: unknown, method: string, signal?: AbortSignal): Promise<unknown>
+  subscribe(refresh: () => void): () => void
+  defaultModel: string
+}
+
+let localRuntime: LocalWorkspaceRuntime | undefined
+export function installLocalWorkspaceRuntime(runtime: LocalWorkspaceRuntime) { localRuntime = runtime }
+export function localWorkspaceRuntime() { return localRuntime }
+
 export async function api<T>(
   path: string,
   body?: unknown,
   method?: string,
   signal?: AbortSignal,
 ): Promise<T> {
+  if (localRuntime) return await localRuntime.request(path, body, method || (body === undefined ? 'GET' : 'POST'), signal) as T
   const response = await fetch(`/api${path}`, {
     method: method || (body === undefined ? 'GET' : 'POST'),
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },

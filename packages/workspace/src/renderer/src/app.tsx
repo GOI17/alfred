@@ -10,7 +10,7 @@ import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef
 import { Search, Files, GitPullRequest, RefreshCw, ArrowUpRight, Folder, GitBranch, Globe, Ellipsis, Menu, MessageSquare, Plus, Smartphone, Terminal, Columns2, Sparkles, PanelLeftClose, PanelLeftOpen } from './components/ui/icon'
 import type { Conversation, Layout, Worktree } from '../../shared/contracts'
 import { panes } from '../../shared/contracts'
-import { api, errorMessage } from './api'
+import { api, errorMessage, localWorkspaceRuntime } from './api'
 import { liveRefresh } from './live-refresh'
 import { useWorkspace } from './use-workspace'
 import { useModelCatalogPrefetch } from './model-catalog'
@@ -25,6 +25,7 @@ import { useProjectSelection } from './use-project-selection'
 import { useSpaceMemory } from './use-space-memory'
 import { useUI } from './ui-preferences'
 import { Button } from './components/ui/button'
+import { Input } from './components/ui/input'
 import { useTunnelStatus } from './use-tunnel-status'
 const Login = lazy(() => import('./device-connection').then(module => ({ default: module.Login })))
 const PhoneDialog = lazy(() => import('./device-connection').then(module => ({ default: module.PhoneDialog })))
@@ -39,8 +40,17 @@ const FileViewer = lazy(() => import('./file-viewer'))
 // The isolated design fixture may supply a replacement for one conversation's Git dock.
 export function App({ gitPreview }: { gitPreview?: { conversationId: string; label: string; render: RenderGitTool } } = {}) {
   const { t } = useUI()
-  const { state, authenticated, connected, refresh } = useWorkspace()
-  const pwa = useWebappInstall(authenticated === true)
+  const onDevice = !!localWorkspaceRuntime()
+  const { state, authenticated, connected, refresh, loadError } = useWorkspace()
+  const [offline, setOffline] = useState(() => !navigator.onLine)
+  const [localProjectName, setLocalProjectName] = useState('')
+  useEffect(() => {
+    if (!onDevice) return
+    const update = () => setOffline(!navigator.onLine)
+    window.addEventListener('online', update); window.addEventListener('offline', update)
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
+  }, [onDevice])
+  const pwa = useWebappInstall(!onDevice && authenticated === true)
   const [chatHeaderTarget, setChatHeaderTarget] = useState<HTMLDivElement | null>(null)
   const titleLock = useRef(false)
   const [regeneratingTitle, setRegeneratingTitle] = useState(false)
@@ -52,7 +62,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
     return () => query.removeEventListener('change', update)
   }, [])
   // Public tunnel requests may reach the backend over loopback; use the browser origin.
-  const canConnectPhone = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(window.location.hostname)
+  const canConnectPhone = !onDevice && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(window.location.hostname)
   const { tunnel, error: tunnelError } = useTunnelStatus(canConnectPhone && authenticated === true)
   const phoneLabel = tunnelError ? t('Could not verify the tunnel', 'No se pudo verificar el túnel') : !tunnel ? t('Checking phone connection…', 'Comprobando conexión móvil…') : tunnel.state === 'connected' ? t('Phone: tunnel connected', 'Móvil: túnel conectado') : tunnel.state === 'connecting' ? t('Phone: connecting…', 'Móvil: conectando…') : tunnel.state === 'stopping' ? t('Phone: disconnecting…', 'Móvil: desconectando…') : tunnel.state === 'error' ? t('Phone: connection error', 'Móvil: error de conexión') : tunnel.state === 'disabled' ? t('Set up phone connection', 'Configurar conexión móvil') : t('Connect phone', 'Conectar móvil')
   const [projectId, setProjectId] = useState(localStorage.getItem('alfred.project') || '')
@@ -125,11 +135,16 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
     const saved = recallSpace(id)
     setProjectId(id); setWorkspacePath(saved.workspacePath); setConversationId(saved.conversationId); setActivePane(''); setMobileOpen(false)
   }
-  const [dialog, setDialog] = useState<'add-space' | 'worktree' | 'settings' | 'phone' | null>(null), [mobileOpen, setMobileOpen] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const [dialog, setDialog] = useState<'add-space' | 'local-project' | 'worktree' | 'settings' | 'phone' | null>(null), [mobileOpen, setMobileOpen] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const { selecting, select } = useProjectSelection(async (item) => {
     await refresh(); setActiveGroupId(''); setProjectId(item.id); setWorkspacePath(item.path); setConversationId('')
   }, setError)
-  function addProject() { setMobileOpen(false); void select() }
+  function addProject() {
+    setMobileOpen(false)
+    if (onDevice) { setLocalProjectName(''); setError(''); setDialog('local-project') }
+    else void select()
+  }
+  function addSpace() { if (onDevice) addProject(); else setDialog('add-space') }
   const [activePane, setActivePane] = useState('')
   function openConversation(item: Conversation) {
     const groupId = knownGroupId(item)
@@ -318,7 +333,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
     })
   }
   function addTool(kind: ToolKind) {
-    if (!conversation || busy || (mobile && kind !== 'git') || panes(conversation.layout).length >= 8) return
+    if (!conversation || busy || (onDevice || (mobile && kind !== 'git')) || panes(conversation.layout).length >= 8) return
     const id = conversation.id
     const next = { type: 'pane' as const, id: panelId(), kind }
     const layout: Layout = { type: 'split', id: panelId(), direction: kind === 'terminal' ? 'column' : 'row', ratio: 0.5, children: [conversation.layout, next] }
@@ -338,7 +353,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
     })
   }
   function toolButton(kind: ToolKind) {
-    if (!conversation || (mobile && kind !== 'git')) return null
+    if (!conversation || (onDevice || (mobile && kind !== 'git'))) return null
     const label = kind === 'terminal' ? 'Terminal' : kind === 'browser' ? t('Browser', 'Navegador') : activeGitPreview?.label ?? 'Git'
     const Icon = kind === 'terminal' ? Terminal : kind === 'browser' ? Globe : GitBranch
     const exists = panes(conversation.layout).some((pane) => pane.kind === kind)
@@ -396,16 +411,16 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
   function openCommandPalette(chatId = headerConversation?.id) {
     const commands: WorkspaceCommand[] = [
       { id: 'new-chat', label: t('Conversation: New conversation', 'Conversación: Nueva conversación'), disabled: !canAddConversation, run: () => newConversation() },
-      { id: 'add-space', label: t('Add space', 'Agregar espacio'), disabled: selecting, run: () => setDialog('add-space') },
+      { id: 'add-space', label: t('Add space', 'Agregar espacio'), disabled: selecting, run: addSpace },
       ...(pwa.available ? [{ id: 'install-webapp', label: pwa.title, run: () => { void pwa.install() } }] : []),
       { id: 'settings', label: t('Workspace: Settings', 'Espacio: Configuración'), run: () => setDialog('settings') },
       { id: 'sidebar', label: t('View: Toggle sidebar', 'Vista: Mostrar u ocultar barra lateral'), run: () => mobile ? setMobileOpen(value => !value) : toggleSidebar() },
-      ...(['all', 'files', 'conversations', 'messages', 'worktrees'] as const).map(kind => ({ id: `search-${kind}`, label: `${t('Search', 'Buscar')}: ${{ all: t('All (⌘P / Ctrl+P)', 'Todo (⌘P / Ctrl+P)'), files: t('Files', 'Archivos'), conversations: t('Conversations', 'Conversaciones'), messages: t('Messages', 'Mensajes'), worktrees: 'Worktrees' }[kind]}`, run: () => { setSearchFilter(kind); setFileSearchConversation('workspace') } })),
+      ...(['all', 'files', 'conversations', 'messages', 'worktrees'] as const).filter(kind => !onDevice || kind !== 'worktrees').map(kind => ({ id: `search-${kind}`, label: `${t('Search', 'Buscar')}: ${{ all: t('All (⌘P / Ctrl+P)', 'Todo (⌘P / Ctrl+P)'), files: t('Files', 'Archivos'), conversations: t('Conversations', 'Conversaciones'), messages: t('Messages', 'Mensajes'), worktrees: 'Worktrees' }[kind]}`, run: () => { setSearchFilter(kind); setFileSearchConversation('workspace') } })),
       { id: 'files', label: t('View: Files', 'Vista: Archivos'), disabled: !conversation, run: () => { if (conversation) { setFilesConversation(conversation.id); showTool('browser', false); showTool('git', false) } } },
-      ...(['terminal', 'browser', 'git'] as const).map(kind => ({ id: kind, label: `${t('View', 'Vista')}: ${kind}`, disabled: !conversation || busy || (mobile && kind !== 'git') || (kind === 'git' && project?.kind !== 'git'), run: () => toggleTool(kind) })),
-      { id: 'new-terminal', label: t('Terminal: New terminal', 'Terminal: Nueva terminal'), disabled: !conversation || mobile || busy || !!conversation && panes(conversation.layout).length >= 8, run: () => addTool('terminal') },
+      ...(!onDevice ? ['terminal', 'browser', 'git'] as const : []).map(kind => ({ id: kind, label: `${t('View', 'Vista')}: ${kind}`, disabled: !conversation || busy || (onDevice || (mobile && kind !== 'git')) || (kind === 'git' && project?.kind !== 'git'), run: () => toggleTool(kind) })),
+      ...(!onDevice ? [{ id: 'new-terminal', label: t('Terminal: New terminal', 'Terminal: Nueva terminal'), disabled: !conversation || mobile || busy || !!conversation && panes(conversation.layout).length >= 8, run: () => addTool('terminal') },
       { id: 'new-worktree', label: t('Worktree: Create', 'Worktree: Crear'), disabled: project?.kind !== 'git' || !connected, run: () => setDialog('worktree') },
-      { id: 'phone', label: t('Phone: Connection', 'Móvil: Conexión'), disabled: !canConnectPhone, run: () => setDialog('phone') },
+      { id: 'phone', label: t('Phone: Connection', 'Móvil: Conexión'), disabled: !canConnectPhone, run: () => setDialog('phone') }] : []),
       ...(state?.projects || []).map(item => ({ id: `space-${item.id}`, label: `${t('Switch space', 'Cambiar espacio')}: ${item.name}`, run: () => selectSpace(item.id) })),
       ...projectGroups.map(group => ({ id: `group-${group.id}`, label: `${t('Switch workspace', 'Cambiar workspace')}: ${group.name}`, run: () => selectGroup(group) })),
       ...worktrees.map(tree => ({ id: `tree-${tree.path}`, label: `${t('Switch worktree', 'Cambiar worktree')}: ${tree.path}`, run: () => { setWorkspacePath(tree.path); setConversationId(state?.conversations.find(item => item.projectId === projectId && item.workspacePath === tree.path && inScope(item))?.id || '') } })),
@@ -427,6 +442,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
     return () => window.removeEventListener('keydown', handler, true)
   })
   if (authenticated === undefined) return <div className="loading-screen"><span className="brand-mark">a·</span><p>{t('Opening your workspace…', 'Abriendo tu espacio…')}</p></div>
+  if (onDevice && (!authenticated || !state)) return <div className="loading-screen" role="alert"><p>{loadError || t('Could not open local Workspace.', 'No se pudo abrir el espacio local.')}</p><Button onClick={() => void refresh().catch(() => {})}>{t('Retry', 'Reintentar')}</Button></div>
   if (!authenticated || !state) return <Suspense fallback={<div className="loading-screen" role="status">{t('Loading…', 'Cargando…')}</div>}><Login connected={refresh} /></Suspense>
   const prLabel = pr ? `${pr.provider === 'GitLab' ? 'MR !' : 'PR #'}${pr.number}` : t('No active PR', 'Sin PR activo')
   const prTitle = pr ? `${prLabel}: ${pr.title}` : prLabel
@@ -438,11 +454,11 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
             setFilesConversation(opening ? conversation.id : '')
             if (opening) { showTool('browser', false); showTool('git', false) }
           }}><Files size={18} />{mobile && t('Files', 'Archivos')}</Button>}
-          <Button variant="ghost" size={mobile ? "action-row" : "icon"} disabled={!pr} title={prTitle} aria-label={prTitle} aria-pressed={prShown} onClick={() => {
+          {!onDevice && <Button variant="ghost" size={mobile ? "action-row" : "icon"} disabled={!pr} title={prTitle} aria-label={prTitle} aria-pressed={prShown} onClick={() => {
             if (!pr) return
             if (!prShown) { setFilesConversation(''); showTool('browser', false); showTool('git', false) }
             setOpenPr(prShown ? '' : pr.url)
-          }}><GitPullRequest size={18} />{mobile && prLabel}</Button>
+          }}><GitPullRequest size={18} />{mobile && prLabel}</Button>}
           {toolButton('browser')}
           {toolButton('git')}
         </div>
@@ -460,9 +476,9 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
             setFloatingIds((current) => [...current.filter((chatId) => chatId !== id), id])
             setMobileOpen(false)
           } else openConversation(item)
-        }} addSpace={() => setDialog('add-space')} choosingSpace={dialog === 'add-space'} closeChooser={() => setDialog(null)} addProject={addProject} addConversation={() => void newConversation()}
+        }} addSpace={addSpace} choosingSpace={dialog === 'add-space'} closeChooser={() => setDialog(null)} addProject={addProject} addConversation={() => void newConversation()}
         settings={() => { setMobileOpen(false); setDialog('settings') }}
-        removeProject={() => { if (project) setConfirmation({ title: `${t('Remove', 'Eliminar')} ${project.name}`, description: t('The project’s own conversations will be removed. Workspace conversations will be kept. Files and worktrees will remain on disk.', 'Se eliminarán las conversaciones propias del proyecto. Se conservarán las del workspace. Los archivos y los worktrees permanecerán en el disco.'), perform: async () => { await api(`/projects/${project.id}`, undefined, 'DELETE'); await refresh() } }) }}
+        removeProject={() => { if (project) setConfirmation({ title: `${t('Remove', 'Eliminar')} ${project.name}`, description: onDevice ? t('This deletes the local project, its imported copies and conversations. Original files outside Alfred are not affected.', 'Esto elimina el proyecto local, sus copias importadas y sus conversaciones. No afecta a los archivos originales fuera de Alfred.') : t('The project’s own conversations will be removed. Workspace conversations will be kept. Files and worktrees will remain on disk.', 'Se eliminarán las conversaciones propias del proyecto. Se conservarán las del workspace. Los archivos y los worktrees permanecerán en el disco.'), perform: async () => { await api(`/projects/${project.id}`, undefined, 'DELETE'); await refresh() } }) }}
         removeConversation={(id) => setConfirmation({ title: t('Delete conversation', 'Eliminar conversación'), description: t('This conversation history will be deleted and its panels and sessions closed.', 'Se eliminará el historial de esta conversación y se cerrarán sus paneles y sesiones.'), perform: async () => { await api(`/conversations/${id}`, undefined, 'DELETE'); await refresh() } })}
       />
     </div>
@@ -471,7 +487,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
         {sidebarCollapsed && <span ref={sidebarOpener} className="desktop-sidebar-toggle"><Button variant="ghost" size="icon" aria-controls="workspace-sidebar" aria-expanded={!sidebarCollapsed} aria-label={sidebarCollapsed ? t('Show sidebar', 'Mostrar barra lateral') : t('Hide sidebar', 'Ocultar barra lateral')} title={sidebarCollapsed ? t('Show sidebar', 'Mostrar barra lateral') : t('Hide sidebar', 'Ocultar barra lateral')} onClick={toggleSidebar}>{sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}</Button></span>}
         <span className="mobile-only"><Button variant="ghost" size="icon" aria-label={t('Open spaces', 'Abrir espacios')} aria-controls="workspace-sidebar" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Menu size={19} /></Button></span>
         <div className="workspace-heading-context">
-          <div className="workspace-breadcrumb"><span className="breadcrumb-project" title={activeGroup?.name || project?.name}>{activeGroup?.name || project?.name || t('Welcome to Alfred', 'Bienvenido a Alfred')}</span>{project && <><span className="breadcrumb-slash">/</span><WorktreePicker key={`${project.id}:${workspacePath}`} state={scopedState || state} project={project} worktrees={worktrees} workspacePath={workspacePath} connected={connected}
+          <div className="workspace-breadcrumb"><span className="breadcrumb-project" title={activeGroup?.name || project?.name}>{activeGroup?.name || project?.name || t('Welcome to Alfred', 'Bienvenido a Alfred')}</span>{project && !onDevice && <><span className="breadcrumb-slash">/</span><WorktreePicker key={`${project.id}:${workspacePath}`} state={scopedState || state} project={project} worktrees={worktrees} workspacePath={workspacePath} connected={connected}
         selectWorkspace={(path) => { setWorkspacePath(path); setConversationId(state.conversations.find((item) => item.projectId === projectId && item.workspacePath === path && inScope(item))?.id || '') }}
         selectConversation={(id) => {
           const item = state.conversations.find((chat) => chat.id === id)
@@ -483,7 +499,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
         }}
         removeWorktree={(path) => setConfirmation({ title: t('Delete worktree', 'Eliminar worktree'), description: t('Git will delete this worktree folder and Alfred will close its conversations. The operation will be rejected if there are uncommitted changes. The branch will be preserved.', 'Git eliminará esta carpeta de worktree y Alfred cerrará sus conversaciones. Se rechazará la operación si hay cambios sin commit. Se conservará la rama.'), perform: () => deleteWorktree(project.id, project.path, path) })}
           addWorktree={() => setDialog('worktree')} /></>}</div>
-          {headerConversation && <div className="conversation-title" aria-busy={regeneratingTitle}><span title={headerConversation.title}>{headerConversation.title}</span><Button variant="ghost" size="icon" disabled={regeneratingTitle || !connected || !headerConversation.messages.length || !headerConversation.lastProvider || state.agents[headerConversation.id]?.status === 'running' || state.agents[headerConversation.id]?.status === 'waiting'} onClick={() => void regenerateTitle()} aria-label={regeneratingTitle ? t('Regenerating title…', 'Regenerando título…') : t('Regenerate title with recent context', 'Regenerar título con el contexto reciente')} title={t('Regenerate using the last provider used in this conversation (consumes tokens)', 'Regenerar con el último proveedor usado en esta conversación (consume tokens)')}><RefreshCw size={14} /></Button></div>}
+          {headerConversation && <div className="conversation-title" aria-busy={regeneratingTitle}><span title={headerConversation.title}>{headerConversation.title}</span>{!onDevice && <Button variant="ghost" size="icon" disabled={regeneratingTitle || !connected || !headerConversation.messages.length || !headerConversation.lastProvider || state.agents[headerConversation.id]?.status === 'running' || state.agents[headerConversation.id]?.status === 'waiting'} onClick={() => void regenerateTitle()} aria-label={regeneratingTitle ? t('Regenerating title…', 'Regenerando título…') : t('Regenerate title with recent context', 'Regenerar título con el contexto reciente')} title={t('Regenerate using the last provider used in this conversation (consumes tokens)', 'Regenerar con el último proveedor usado en esta conversación (consume tokens)')}><RefreshCw size={14} /></Button>}</div>}
         </div>
         {mobile && <Button variant="ghost" size="icon" aria-label={t('Workspace actions', 'Acciones del espacio')} popoverTarget="workspace-actions" onClick={event => {
           const rect = event.currentTarget.getBoundingClientRect()
@@ -506,6 +522,7 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
       {pwa.help}
       {(error || worktreeError) && <div className="app-error" role="alert"><span>{error || worktreeError}</span><Button variant="ghost" size="small" onClick={() => { setError(''); setWorktreeError('') }}>{t('Close', 'Cerrar')}</Button></div>}
       {selecting && <div className="connection-banner" role="status">{t('Select a folder in the system dialog…', 'Selecciona una carpeta en el diálogo del sistema…')}</div>}
+      {onDevice && offline && <div className="connection-banner" role="status">{t('Offline. Your files and conversations are available; sending messages requires internet.', 'Sin conexión. Tus archivos y conversaciones están disponibles; enviar mensajes requiere internet.')}</div>}
       {!connected && <div className="connection-banner" role="status">{t('Disconnected from the server. Agent status cannot be verified.', 'Desconectado del servidor. No se puede verificar el estado del agente.')}</div>}
       <div className="workspace-content-row">
       <div className="workspace-content-main">
@@ -513,9 +530,9 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
         : <div className="start-screen">
           <div className="start-orbit"><span className="brand-mark">a<span>·</span></span><span className="orbit-symbol orbit-one"><MessageSquare size={20} /></span><span className="orbit-symbol orbit-two"><GitBranch size={20} /></span><span className="orbit-symbol orbit-three"><Terminal size={20} /></span></div>
           <p className="eyebrow">{t('LESS NOISE. MORE SPACE.', 'MENOS RUIDO. MÁS ESPACIO.')}</p><h1>{(project || activeGroup) ? t('Your next step starts here.', 'Tu siguiente paso empieza aquí.') : t('A place for your ideas.', 'Un lugar para tus ideas.')}</h1>
-          <p>{activeGroup ? t('Every conversation can work across all projects in this workspace.', 'Cada conversación puede trabajar con todos los proyectos de este workspace.') : project ? t('A conversation, your tools, and all your project context.', 'Una conversación, tus herramientas y todo el contexto de tu proyecto.') : t('Your projects, conversations, and tools.\nOn your computer. With you wherever you are.', 'Tus proyectos, conversaciones y herramientas.\nEn tu equipo. Contigo donde estés.')}</p>
+          <p>{activeGroup ? t('Every conversation can work across all projects in this workspace.', 'Cada conversación puede trabajar con todos los proyectos de este workspace.') : project ? t('A conversation, your tools, and all your project context.', 'Una conversación, tus herramientas y todo el contexto de tu proyecto.') : onDevice ? t('Your projects and conversations, stored on this device.', 'Tus proyectos y conversaciones, guardados en este dispositivo.') : t('Your projects, conversations, and tools.\nOn your computer. With you wherever you are.', 'Tus proyectos, conversaciones y herramientas.\nEn tu equipo. Contigo donde estés.')}</p>
           {activeGroup && !groupMembers.length && <p>{t('Add a project to this workspace to start a conversation.', 'Agrega un proyecto a este workspace para iniciar una conversación.')}</p>}
-          <Button onClick={() => project || activeGroup ? newConversation() : setDialog('add-space')} disabled={busy || selecting || !!(project || activeGroup) && !canAddConversation}>{project || activeGroup ? <Plus size={17} /> : <Folder size={17} />}{project || activeGroup ? t('New conversation', 'Nueva conversación') : t('Add space', 'Agregar espacio')}<ArrowUpRight size={16} /></Button>
+          <Button onClick={() => project || activeGroup ? newConversation() : addSpace()} disabled={busy || selecting || !!(project || activeGroup) && !canAddConversation}>{project || activeGroup ? <Plus size={17} /> : <Folder size={17} />}{project || activeGroup ? t('New conversation', 'Nueva conversación') : t('Add space', 'Agregar espacio')}<ArrowUpRight size={16} /></Button>
           <div className="start-features"><span><Sparkles size={15} />{t('Native chat', 'Chat nativo')}</span><span><Columns2 size={15} />{t('Your own workspace', 'Tu propio espacio')}</span><span><Smartphone size={15} />{t('Wherever you are', 'Donde estés')}</span></div>
         </div>}
       </div>
@@ -526,6 +543,16 @@ export function App({ gitPreview }: { gitPreview?: { conversationId: string; lab
     </main>
     {paletteCommands && <CommandPalette commands={paletteCommands} close={() => setPaletteCommands(undefined)} />}
     {fileSearchConversation && <Suspense fallback={null}><FileSearch conversationId={conversation?.id} worktreeVersion={state.worktreeVersion} projects={state.projects} conversations={state.conversations} initialFilter={searchFilter} close={() => setFileSearchConversation('')} select={selectSearchResult} /></Suspense>}
+    {dialog === 'local-project' && <Dialog open onClose={() => { if (!busy) setDialog(null) }} title={t('Add space', 'Agregar espacio')} description={t('Create a local project on this device.', 'Crea un proyecto local en este dispositivo.')}>
+      <form onSubmit={event => { event.preventDefault(); if (!localProjectName.trim() || busy) return; void execute(async () => {
+        const item = await api<NonNullable<typeof project>>('/projects', { name: localProjectName })
+        await refresh(); selectSpace(item.id); setDialog(null)
+      }) }}>
+        <label>{t('Project name', 'Nombre del proyecto')}<Input required maxLength={80} value={localProjectName} onChange={event => setLocalProjectName(event.target.value)} /></label>
+        {error && <p role="alert">{error}</p>}
+        <div className="dialog-actions"><Button cancelAction type="button" variant="secondary" disabled={busy} onClick={() => setDialog(null)}>{t('Cancel', 'Cancelar')}</Button><Button type="submit" disabled={busy || !localProjectName.trim()}>{t('Create project', 'Crear proyecto')}</Button></div>
+      </form>
+    </Dialog>}
     {dialog === 'worktree' && project && <Suspense fallback={null}><WorktreeDialog project={project} onClose={() => setDialog(null)} onAdded={(path) => { setTreeVersion((value) => value + 1); setWorkspacePath(path); void newConversation(path) }} /></Suspense>}
     {dialog === 'settings' && <Suspense fallback={null}><SettingsDialog state={state} onClose={() => setDialog(null)} /></Suspense>}
     {canConnectPhone && dialog === 'phone' && <Suspense fallback={null}><PhoneDialog onClose={() => setDialog(null)} /></Suspense>}
