@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - workspace-native-mvp
+      - issue-265-ios-live-preview
     paths:
       - 'packages/workspace/**'
       - 'packaging/runtime/package*.json'
@@ -171,6 +172,8 @@ jobs:
   ios:
     runs-on: macos-26
     timeout-minutes: 30
+    env:
+      VITE_ALFRED_IPHONE_LIVE_PREVIEW: ${{ github.ref == 'refs/heads/issue-265-ios-live-preview' && '1' || '0' }}
     defaults:
       run:
         working-directory: packages/workspace/native/mobile
@@ -190,37 +193,53 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run sync -- ios
         env:
-          ALFRED_MOBILE_WORKSPACE_ORIGIN: ${{ inputs.workspace_origin || (github.event_name == 'push' && vars.ALFRED_MOBILE_WORKSPACE_ORIGIN) || '' }}
-          ALFRED_MOBILE_ACCESS_ORIGIN: ${{ inputs.access_origin || (github.event_name == 'push' && vars.ALFRED_MOBILE_ACCESS_ORIGIN) || '' }}
+          ALFRED_MOBILE_WORKSPACE_ORIGIN: ${{ env.VITE_ALFRED_IPHONE_LIVE_PREVIEW != '1' && (inputs.workspace_origin || (github.event_name == 'push' && vars.ALFRED_MOBILE_WORKSPACE_ORIGIN)) || '' }}
+          ALFRED_MOBILE_ACCESS_ORIGIN: ${{ env.VITE_ALFRED_IPHONE_LIVE_PREVIEW != '1' && (inputs.access_origin || (github.event_name == 'push' && vars.ALFRED_MOBILE_ACCESS_ORIGIN)) || '' }}
       - name: Package an unsigned IPA for iPhone
+        id: package-iphone
         run: |
+          settings=()
+          filename=Alfred-Workspace-iPhone-unsigned.ipa
+          artifact=workspace-ios-device-unsigned
+          if [ "$VITE_ALFRED_IPHONE_LIVE_PREVIEW" = 1 ]; then
+            settings+=(PRODUCT_BUNDLE_IDENTIFIER=org.alfredlabs.workspace.mobile.preview)
+            filename=Alfred-Workspace-iPhone-Live-Preview.ipa
+            artifact=workspace-ios-live-preview
+          fi
           xcodebuild -scmProvider system -project ios/App/App.xcodeproj -scheme App \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/workspace-ios" CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/workspace-ios" CODE_SIGNING_ALLOWED=NO "${settings[@]}" build
           app="$RUNNER_TEMP/workspace-ios/Build/Products/Release-iphoneos/App.app"
           test -x "$app/App"
+          if [ "$VITE_ALFRED_IPHONE_LIVE_PREVIEW" = 1 ]; then
+            /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Alfred Live Preview' "$app/Info.plist"
+          fi
           staging=$(mktemp -d "$RUNNER_TEMP/workspace-ios-ipa.XXXXXX")
           mkdir "$staging/Payload"
           cp -R "$app" "$staging/Payload/"
-          (cd "$staging" && zip -q -r -y "$RUNNER_TEMP/Alfred-Workspace-iPhone-unsigned.ipa" Payload)
+          (cd "$staging" && zip -q -r -y "$RUNNER_TEMP/$filename" Payload)
+          printf 'filename=%s\nartifact=%s\n' "$filename" "$artifact" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: workspace-ios-device-unsigned
-          path: ${{ runner.temp }}/Alfred-Workspace-iPhone-unsigned.ipa
+          name: ${{ steps.package-iphone.outputs.artifact }}
+          path: ${{ runner.temp }}/${{ steps.package-iphone.outputs.filename }}
           if-no-files-found: error
       - name: Build an iOS Simulator app (no provisioning needed)
+        if: env.VITE_ALFRED_IPHONE_LIVE_PREVIEW != '1'
         run: |
           xcodebuild -scmProvider system -project ios/App/App.xcodeproj -scheme App \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/workspace-ios" CODE_SIGNING_ALLOWED=NO build
           ditto -c -k --keepParent "$RUNNER_TEMP/workspace-ios/Build/Products/Debug-iphonesimulator/App.app" "$RUNNER_TEMP/Alfred-Workspace-iOS-Simulator.zip"
       - name: Boot a simulator and launch the packaged app
+        if: env.VITE_ALFRED_IPHONE_LIVE_PREVIEW != '1'
         run: |
           udid=$(xcrun simctl list devices available -j | node -e 'const input = JSON.parse(require("node:fs").readFileSync(0, "utf8")); const phones = Object.values(input.devices).flat().filter(device => device.isAvailable && device.name.startsWith("iPhone")); if (!phones.length) process.exit(1); process.stdout.write(phones[0].udid)')
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" "$RUNNER_TEMP/workspace-ios/Build/Products/Debug-iphonesimulator/App.app"
           xcrun simctl launch "$udid" org.alfredlabs.workspace.mobile
       - uses: actions/upload-artifact@v4
+        if: env.VITE_ALFRED_IPHONE_LIVE_PREVIEW != '1'
         with:
           name: workspace-ios-simulator-${{ runner.arch }}
           path: ${{ runner.temp }}/Alfred-Workspace-iOS-Simulator.zip

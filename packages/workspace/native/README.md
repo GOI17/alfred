@@ -58,6 +58,10 @@ Los archivos, Git, terminal y modelos se ejecutan en el Mac con sus permisos y c
 - **Modo conectado en el IPA:** para los builds de la rama, define `ALFRED_MOBILE_WORKSPACE_ORIGIN` y `ALFRED_MOBILE_ACCESS_ORIGIN` como variables de GitHub Actions del repositorio. Usa los orígenes HTTPS del paso de conexión móvil, que quedan incluidos en el binario. Sin esas variables, se compila el prototipo local. Las ejecuciones manuales siguen usando los inputs `workspace_origin` y `access_origin`.
 - **iPhone desde Xcode:** sincroniza los recursos y abre `mobile/ios/App/App.xcodeproj` con el dispositivo conectado. Selecciona tu equipo en **Signing & Capabilities** y ejecuta el esquema **App** en el teléfono.
 
+### Prueba en vivo en iPhone
+
+Instala una vez el IPA del artefacto `workspace-ios-live-preview` de la rama `issue-265-ios-live-preview`. En el iPhone aparece como **Alfred Live Preview**. Abre la app y espera a que aparezca **Prueba en vivo · versión 1**. Con la app abierta, cambia solo el campo `label` de [la prueba pública](../../../docs/workspace-mobile-live-preview.json) en esa rama. El texto se consulta cada 2,5 segundos mientras la app está visible. Un cambio en ese archivo no ejecuta el workflow y no requiere instalar otro IPA.
+
 ## Variante móvil local del prototipo
 
 Si sincronizas Capacitor sin las variables `ALFRED_MOBILE_*`, el build sigue arrancando la variante local y no modifica sus datos guardados. **Prueba con la computadora apagada:** crea un espacio y una conversación. Abre **⋯ → Archivos → Importar copia** y elige texto UTF-8 no sensible. Configura OpenAI desde **Espacios → Ajustes**. Para pedir un cambio, abre el archivo, pulsa **Adjuntar al chat** y envía el mensaje. Comprueba el diff en la tarjeta **Revisar cambios** y pulsa **Aprobar escritura**. El archivo no cambia antes de la aprobación. Cierra la app, activa modo avión y vuelve a abrirla: el historial y el archivo deben seguir disponibles, y puedes editar o exportar la copia.
