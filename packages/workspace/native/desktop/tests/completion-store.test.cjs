@@ -1,0 +1,26 @@
+const assert = require('node:assert/strict')
+const { randomUUID } = require('node:crypto')
+const { mkdir, mkdtemp, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const test = require('node:test')
+const { openCompletionStore } = require('../completion-store.cjs')
+
+test('desktop completion store persists a batch, isolates profiles and tracks the latest seen reply', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'alfred-seen-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const other = join(home, 'other')
+  await mkdir(other)
+  const first = [randomUUID(), randomUUID()], second = [randomUUID(), randomUUID()]
+  const store = openCompletionStore(home)
+  assert.deepEqual(store.read(), [])
+  assert.equal(store.mark([first, second]), true)
+  const reopened = openCompletionStore(home)
+  assert.deepEqual(reopened.read(), [first, second])
+  assert.deepEqual(openCompletionStore(other).read(), [])
+  const next = [first[0], randomUUID()]
+  assert.equal(reopened.mark([next, ['not-a-conversation', second[1]]]), false)
+  assert.deepEqual(reopened.read(), [first, second])
+  assert.equal(reopened.mark([next]), true)
+  assert.deepEqual(openCompletionStore(home).read(), [next, second])
+})

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createOpenAI } from '@ai-sdk/openai'
+import { streamText } from 'ai'
 import { agentAccessSchema, defaultAgentAccess, parseMcpServers } from '../src/shared/agent-access.js'
 import { executeAgentCommand } from '../src/server/agent-terminal.js'
 
@@ -143,12 +145,27 @@ for (const capability of ['terminal', 'mcp'] as const) for (const accepted of [t
     const request = { id, root: directory, mode: 'full-access' as const, signal: new AbortController().signal, approve, restart, note: () => {} }
     const initial = await service.adapter.legacyBindings!.capabilities!(request)
     expect(initial.tools.execute_command).toBeUndefined()
+    if (capability === 'mcp' && accepted) {
+      // Use the real SDK's Responses schema conversion without a network call.
+      const fetch = vi.fn(async () => new Response([
+        { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg' } },
+        { type: 'response.output_text.delta', item_id: 'msg', output_index: 0, delta: 'OK' },
+        { type: 'response.output_item.done', output_index: 0, item: { type: 'message', id: 'msg' } },
+        { type: 'response.completed', response: { usage: { input_tokens: 1, output_tokens: 1 } } },
+      ].map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } }))
+      const model = createOpenAI({ apiKey: 'test-key', fetch }).responses('gpt-6.2-sol')
+      const response = streamText({ model, prompt: 'Say OK', tools: { request_access: initial.tools.request_access }, maxRetries: 0 })
+      expect(await response.text).toBe('OK')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(await response.warnings).not.toContainEqual(expect.objectContaining({ feature: 'JSON Schema propertyNames' }))
+    }
     const execute = initial.tools.request_access.execute!
     await execute({ capability, reason: 'Run project tests', ...(capability === 'mcp' ? { server: { ...server, permission: 'allow', tools: { dangerous: 'allow' } } } : {}) }, { toolCallId: 'consent', messages: [], context: {}  })
     expect(approve).toHaveBeenCalledTimes(1)
     expect(restart).toHaveBeenCalledTimes(accepted ? 1 : 0)
     const access = await app.inject({ method: 'GET', url: `/api/conversations/${id}/agent-access` })
     if (capability === 'mcp') {
+      expect(approve).toHaveBeenCalledWith('Enable MCP: example', JSON.stringify({ reason: 'Run project tests', scope: 'This conversation', server: { ...server, tools: {} } }, null, 2))
       expect(access.json().servers).toEqual(accepted ? [{ ...server, tools: {} }] : [])
       await initial.close()
       return

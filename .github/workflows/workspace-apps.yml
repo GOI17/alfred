@@ -2,6 +2,13 @@ name: Workspace app previews
 
 on:
   workflow_dispatch:
+    inputs:
+      workspace_origin:
+        description: 'Optional HTTPS Workspace origin for the connected mobile build (no path)'
+        type: string
+      access_origin:
+        description: 'Optional HTTPS Cloudflare Access team origin (no path)'
+        type: string
   pull_request:
     paths:
       - 'packages/workspace/**'
@@ -141,6 +148,9 @@ jobs:
           ln -s "$RUNNER_TEMP/workspace-mobile-deps/node_modules" ../../node_modules
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run sync -- android
+        env:
+          ALFRED_MOBILE_WORKSPACE_ORIGIN: ${{ inputs.workspace_origin }}
+          ALFRED_MOBILE_ACCESS_ORIGIN: ${{ inputs.access_origin }}
       - run: cd android && ./gradlew --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
@@ -169,6 +179,9 @@ jobs:
           ln -s "$RUNNER_TEMP/workspace-mobile-deps/node_modules" ../../node_modules
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run sync -- ios
+        env:
+          ALFRED_MOBILE_WORKSPACE_ORIGIN: ${{ inputs.workspace_origin }}
+          ALFRED_MOBILE_ACCESS_ORIGIN: ${{ inputs.access_origin }}
       - name: Build an iOS Simulator app (no provisioning needed)
         run: |
           xcodebuild -scmProvider system -project ios/App/App.xcodeproj -scheme App \

@@ -8,6 +8,7 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
+    "dev:macos": "electron . --workspace-dev",
     "test": "node --test tests/*.test.cjs",
     "dist": "electron-builder"
   },
@@ -18,7 +19,7 @@
   "build": {
     "appId": "org.alfredlabs.workspace",
     "productName": "Alfred Workspace",
-    "files": ["main.cjs", "local-origin.cjs", "package.json"],
+    "files": ["main.cjs", "local-origin.cjs", "completion-store.cjs", "preload.cjs", "package.json"],
     "extraResources": [{"from": "stage/runtime", "to": "runtime"}],
     "directories": {"output": "out"},
     "npmRebuild": false,

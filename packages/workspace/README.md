@@ -32,10 +32,12 @@ Los datos permanecen fuera del paquete instalado, por defecto en `~/.alfred-work
 Requiere Node.js 22.12 o posterior y Git 2.25 o posterior. La terminal usa el shell del sistema; no requiere tmux. El navegador es opcional: instala Chromium/WebKit de Playwright cuando quieras usar sus paneles. Su ausencia no impide iniciar Workspace ni usar el resto de las herramientas. Para desarrollo desde la raíz del monorepo, con las dependencias previamente instaladas:
 
 ```sh
-ALFRED_WORKSPACE_ACCESS_TOKEN=alfred-dev-local pnpm --filter @alfred-labs/workspace dev
+ALFRED_WORKSPACE_ACCESS_TOKEN=alfred-dev-local pnpm --filter @alfred-labs/workspace dev:web
 # Navegadores opcionales (descarga explícita):
 pnpm --filter @alfred-labs/workspace browser:install
 ```
+
+Para abrir la ventana de macOS desde el código fuente, sin DMG, usa [`dev:macos`](native/README.md#desarrollo-sin-dmg). El comando `dev` sigue siendo un alias de `dev:web`.
 
 Si usas el servidor de desarrollo directo, abre `http://localhost:4310` y usa el código que configuraste arriba. **Agregar proyecto** abre directamente el selector nativo de carpetas del sistema operativo. Elige una carpeta y Alfred obtiene el nombre automáticamente; cancelar no agrega nada. Solo se aceptan carpetas, incluidas las vacías. Si seleccionas una subcarpeta de un repositorio Git, se agrega la raíz del repositorio con su nombre. Después crea una conversación. Las fuentes se sirven localmente; la interfaz no depende de Google Fonts.
 

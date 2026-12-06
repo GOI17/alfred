@@ -190,9 +190,10 @@ async function listenControl(control, endpoint) {
 }
 
 async function runDaemon(options, args, foreground = false, desktop) {
-  const { startWorkspace, validateWorkspaceOptions } = await import(entrypoint.href)
+  const source = desktop?.dev ? new URL('../src/server/index.ts', import.meta.url) : entrypoint
+  const { startWorkspace, validateWorkspaceOptions } = await import(source.href)
   await validateWorkspaceOptions({ env: options, args })
-  const { endpoint, controlFile } = await daemonEndpoint(options, true)
+  const { directory, endpoint, controlFile } = await daemonEndpoint(options, true)
   // Windows named pipes do not offer POSIX socket permissions. Token issuance
   // additionally requires proof of access to the private data directory.
   const controlKey = controlFile ? randomBytes(32).toString('hex') : undefined
@@ -254,7 +255,7 @@ async function runDaemon(options, args, foreground = false, desktop) {
       }
     } else await chmod(endpoint, 0o600)
     workspace = await startWorkspace({ env: options, args, allowAccessToken: foreground && !desktop,
-      pickFolder: desktop?.pickFolder, persistSessions: desktop ? false : undefined })
+      pickFolder: desktop?.pickFolder, persistSessions: desktop?.persistSessions, requireActiveTunnel: desktop?.requireActiveTunnel })
     // The server's own signal handler closes its resources; also close control.
     process.once('SIGTERM', () => control.close())
     process.once('SIGINT', () => control.close())
@@ -264,7 +265,7 @@ async function runDaemon(options, args, foreground = false, desktop) {
         stopping = true
         try { await workspace.stop() } finally { control.close() }
       }
-      return { origin: workspace.address, issueCode: () => workspace.issueConnectionCode(workspace.address), close }
+      return { directory, origin: workspace.address, issueCode: () => workspace.issueConnectionCode(workspace.address), close }
     }
     if (!foreground) {
       process.send?.({ ready: true, address: workspace.address })
@@ -314,13 +315,67 @@ async function launch(options, args, directory) {
   })
 }
 
+// Read only the dedicated, locally managed Workspace tunnel, not the general
+// Cloudflare config or any credentials file referenced from the YAML.
+async function discoverDesktopTunnel(home) {
+  const directory = join(home, '.cloudflared')
+  const path = join(directory, 'alfred-workspace.yml')
+  try {
+    const [folder, file] = await Promise.all([lstat(directory), lstat(path)])
+    const uid = process.getuid?.()
+    const privateOwner = info => uid === info.uid && !(info.mode & 0o022)
+    if (!folder.isDirectory() || !file.isFile() || !privateOwner(folder) || !privateOwner(file) || file.size > 64 * 1024)
+      throw new Error()
+    const { parse } = await import('yaml')
+    const config = parse(await readFile(path, 'utf8'), { maxAliasCount: 0 })
+    const { tunnel, ingress, originRequest } = config ?? {}
+    const [route, fallback] = Array.isArray(ingress) ? ingress : []
+    const host = route?.hostname
+    const service = typeof route?.service === 'string' ? /^(?:http:\/\/)(?:127\.0\.0\.1|localhost):(\d{1,5})\/?$/.exec(route.service) : null
+    if (typeof tunnel !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(tunnel) ||
+        typeof host !== 'string' || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i.test(host) ||
+        config?.token !== undefined || config?.['token-file'] !== undefined || originRequest?.httpHostHeader !== undefined ||
+        ingress?.length !== 2 || route.path !== undefined || route.originRequest?.httpHostHeader !== undefined ||
+        !service || Number(service[1]) < 1 || Number(service[1]) > 65535 ||
+        fallback?.service !== 'http_status:404' || Object.keys(fallback).length !== 1) throw new Error()
+    return { origin: new URL(`https://${host}`).origin, name: tunnel, path, port: String(Number(service[1])) }
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      // YAML errors can contain source fragments. Never log the raw error.
+      console.warn('Workspace could not reuse ~/.cloudflared/alfred-workspace.yml. Local mode stays available; see the Cloudflare setup guide.')
+    }
+  }
+}
+
 /** Desktop owns a private, local daemon but shares the CLI data-directory lock. */
-export function startDesktopDaemon(env, pickFolder) {
+export async function startDesktopDaemon(env, pickFolder, { dev = false } = {}) {
+  const home = env.HOME || env.USERPROFILE || homedir()
+  const dataDir = env.ALFRED_WORKSPACE_DATA_DIR || (dev ? join(home, '.alfred-workspace-dev-macos') : env.ALFRED_DATA_DIR)
+  const localOnly = env.ALFRED_WORKSPACE_LOCAL_ONLY === '1'
+  const tunnel = localOnly ? {} : {
+    ALFRED_PUBLIC_ORIGIN: env.ALFRED_PUBLIC_ORIGIN,
+    ALFRED_CLOUDFLARE_TUNNEL: env.ALFRED_CLOUDFLARE_TUNNEL,
+    ALFRED_CLOUDFLARE_CONFIG: env.ALFRED_CLOUDFLARE_CONFIG,
+  }
+  const explicit = Object.values(tunnel).some(Boolean)
+  const discovered = !localOnly && !explicit && process.platform === 'darwin' ? await discoverDesktopTunnel(home) : undefined
+  if (discovered) {
+    tunnel.ALFRED_PUBLIC_ORIGIN = discovered.origin
+    tunnel.ALFRED_CLOUDFLARE_TUNNEL = discovered.name
+    tunnel.ALFRED_CLOUDFLARE_CONFIG = discovered.path
+  }
+  const connected = explicit || Boolean(discovered)
+  const port = discovered?.port ?? (explicit ? env.ALFRED_WORKSPACE_PORT || '4310' : '0')
+  if (connected && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
+    throw new Error('Desktop phone access requires a fixed port from 1 to 65535.')
+  }
+  // Keep the dev renderer private. Connected mode serves the built renderer even from source.
+  const renderer = dev && !connected ? ['--dev'] : []
   return runDaemon({
-    HOME: env.HOME, USERPROFILE: env.USERPROFILE,
-    ALFRED_WORKSPACE_DATA_DIR: env.ALFRED_WORKSPACE_DATA_DIR || env.ALFRED_DATA_DIR,
-    ALFRED_WORKSPACE_HOST: '127.0.0.1', ALFRED_WORKSPACE_PORT: '0',
-  }, [], true, { pickFolder })
+    ...tunnel, HOME: env.HOME, USERPROFILE: env.USERPROFILE,
+    ALFRED_WORKSPACE_DATA_DIR: dataDir,
+    ALFRED_WORKSPACE_HOST: '127.0.0.1', ALFRED_WORKSPACE_PORT: port,
+  }, renderer, true, { pickFolder, dev, persistSessions: connected, requireActiveTunnel: Boolean(discovered) })
 }
 
 /** Product composition and the standalone binary use the same lazy entrypoint. */

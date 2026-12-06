@@ -3,9 +3,24 @@ import type { Conversation, PublicState } from '../../shared/contracts'
 
 const prefix = 'alfred.seenCompletion.'
 const changed = 'alfred:completion-seen'
+type SeenCompletion = [conversationId: string, messageId: string]
+declare global {
+  interface Window {
+    alfredDesktopCompletions?: { read(): SeenCompletion[]; mark(entries: SeenCompletion[]): boolean }
+  }
+}
 const memory = new Map<string, string>()
+let desktopLoaded = false
 
 function seen(id: string) {
+  const desktop = window.alfredDesktopCompletions
+  if (desktop) {
+    if (!desktopLoaded) {
+      desktopLoaded = true
+      try { for (const [chat, message] of desktop.read()) memory.set(chat, message) } catch { /* Session fallback. */ }
+    }
+    return memory.get(id)
+  }
   try { return localStorage.getItem(prefix + id) || memory.get(id) } catch { return memory.get(id) }
 }
 export function hasUnseenCompletion(chat: Conversation) {
@@ -14,15 +29,25 @@ export function hasUnseenCompletion(chat: Conversation) {
 }
 
 export function markCompletionsSeen(chats: Conversation[]) {
-  let updated = false
+  const desktop = window.alfredDesktopCompletions
+  const entries: SeenCompletion[] = []
   for (const chat of chats) {
     if (!hasUnseenCompletion(chat)) continue
     const messageId = chat.messages.at(-1)!.id
     memory.set(chat.id, messageId)
-    try { localStorage.setItem(prefix + chat.id, messageId) } catch { /* Keep session behavior when storage is unavailable. */ }
-    updated = true
+    entries.push([chat.id, messageId])
   }
-  if (updated) window.dispatchEvent(new Event(changed))
+  if (!entries.length) return
+  if (desktop) {
+    try {
+      for (let i = 0; i < entries.length; i += 512) desktop.mark(entries.slice(i, i + 512))
+    } catch { /* Keep session behavior when storage is unavailable. */ }
+  } else {
+    for (const [chat, message] of entries) {
+      try { localStorage.setItem(prefix + chat, message) } catch { /* Keep session behavior when storage is unavailable. */ }
+    }
+  }
+  window.dispatchEvent(new Event(changed))
 }
 
 /** Automatically acknowledge results visible in a focused window. */

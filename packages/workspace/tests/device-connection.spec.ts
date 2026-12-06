@@ -7,7 +7,8 @@ import { QRCodeSVG } from 'qrcode.react'
 test.use({ storageState: { cookies: [], origins: [] } })
 
 const code = 'alfred-chat-lab-only'
-const link = `http://127.0.0.1:4312/#connectionCode=${code}`
+const origin = `http://127.0.0.1:${process.env.ALFRED_CHAT_LAB_PORT ?? '4312'}`
+const link = `${origin}/#connectionCode=${code}`
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -54,7 +55,7 @@ async function expectAuthenticated(page: Page) {
   await expect(page.locator('.workspace-header')).toBeVisible()
   expect((await page.request.get('/api/state')).ok()).toBe(true)
   expect(await page.evaluate(() => window.name)).toBe('original-app-window')
-  expect(page.url()).toBe('http://127.0.0.1:4312/')
+  expect(page.url()).toBe(`${origin}/`)
 }
 
 test('pastes a connection link and authenticates in the current app', async ({ page }) => {
@@ -135,7 +136,7 @@ test('rejects QR and pasted links for another server without navigating or submi
   await page.getByRole('button', { name: 'Enter my workspace' }).click()
   await expect(page.getByRole('alert')).toContainText('This link belongs to another server.')
   expect(authentications).toBe(0)
-  expect(page.url()).toBe('http://127.0.0.1:4312/')
+  expect(page.url()).toBe(`${origin}/`)
 })
 
 test('offers a browser-to-PWA code handoff without consuming the code and removes it from the address', async ({ page }, testInfo) => {

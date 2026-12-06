@@ -83,8 +83,16 @@ export class CloudflareTunnel {
   }
 }
 
-export function cloudflareRoutes(app: FastifyInstance, config?: TunnelConfig) {
+export function cloudflareRoutes(app: FastifyInstance, config?: TunnelConfig, requireActiveTunnel = false) {
   const tunnel = new CloudflareTunnel(config)
+  if (config && requireActiveTunnel) {
+    const host = new URL(config.origin).host
+    app.addHook('onRequest', async (request, reply) => {
+      if (request.headers.host?.toLowerCase() === host && tunnel.status().state !== 'connected') {
+        return reply.header('Cache-Control', 'no-store').code(503).send({ error: 'Connect the phone from Workspace on your computer first.' })
+      }
+    })
+  }
   app.get('/api/connection/tunnel', async () => tunnel.status())
   app.post('/api/connection/tunnel', async (request) => {
     z.object({ confirmed: z.literal(true) }).parse(request.body)

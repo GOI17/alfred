@@ -74,27 +74,29 @@ export async function configureAgentAccess(app: FastifyInstance, service: Worksp
     if (mode === 'read-only') return { tools, close: finish }
     tools.request_access = tool({
       description: 'Request explicit user consent to enable terminal or an MCP server for this conversation. Supply the exact MCP connection configuration; never invent one. Approval enables access, not blanket execution permission. Do not retry rejected requests.',
-      inputSchema: z.object({ capability: z.enum(['terminal', 'mcp']), reason: z.string().min(1).max(2000), server: mcpServerSchema.optional() }),
+      // The model supplies connection details, not the user's permission settings.
+      inputSchema: z.object({ capability: z.enum(['terminal', 'mcp']), reason: z.string().min(1).max(2000), server: mcpServerSchema.pick({ id: true, transport: true }).optional() }),
       execute: async ({ capability, reason, server }) => {
         signal.throwIfAborted()
-        const key = capability === 'terminal' ? 'terminal' : `mcp:${server?.id}`
+        const requested = capability === 'mcp' && server
+          ? { id: server.id, transport: server.transport, permission: 'ask' as const, tools: {} }
+          : undefined
+        if (capability === 'mcp' && !requested) return { enabled: false, error: 'Exact MCP server configuration required.' }
+        const key = requested ? `mcp:${requested.id}` : 'terminal'
         if (rejected.get(id)?.has(key)) return { enabled: false, rejected: true }
         const next = structuredClone(settings[id] || defaultAgentAccess())
-        if (capability === 'terminal' && next.terminal) return { enabled: true }
-        if (capability === 'mcp' && !server) return { enabled: false, error: 'Exact MCP server configuration required.' }
-        if (!await approve(`Enable ${capability === 'terminal' ? 'terminal access' : `MCP: ${server!.id}`}`, JSON.stringify({ reason, scope: 'This conversation', ...(server ? { server: { ...server, permission: 'ask' } } : {}) }, null, 2))) {
+        if (!requested && next.terminal) return { enabled: true }
+        if (!await approve(`Enable ${requested ? `MCP: ${requested.id}` : 'terminal access'}`, JSON.stringify({ reason, scope: 'This conversation', ...(requested ? { server: requested } : {}) }, null, 2))) {
           const denied = rejected.get(id) || new Set<string>()
           denied.add(key); rejected.set(id, denied)
           return { enabled: false, rejected: true }
         }
         signal.throwIfAborted()
-        if (capability === 'terminal') next.terminal = true
-        else {
-          const existing = next.servers.findIndex((item) => item.id === server!.id)
-          const approved = { ...server!, permission: 'ask' as const, tools: {} }
-          if (existing < 0) next.servers.push(approved)
-          else next.servers[existing] = approved
-        }
+        if (requested) {
+          const existing = next.servers.findIndex((item) => item.id === requested.id)
+          if (existing < 0) next.servers.push(requested)
+          else next.servers[existing] = requested
+        } else next.terminal = true
         await save(id, agentAccessSchema.parse(next))
         restart?.()
         return { enabled: true, message: 'Access authorized. Continue with refreshed tools; execution permissions still apply.' }

@@ -1,4 +1,4 @@
-import { startDesktopDaemon } from './workspace/scripts/cli.mjs'
+const dev = process.argv.includes('--dev')
 
 let daemon
 let stop
@@ -36,9 +36,16 @@ function pickFolder(signal) {
 }
 
 try {
-  daemon = await startDesktopDaemon(process.env, pickFolder)
+  if (dev) {
+    const { register } = await import('tsx/esm/api')
+    register()
+  }
+  const { startDesktopDaemon } = await import(dev
+    ? '../../scripts/cli.mjs'
+    : './workspace/scripts/cli.mjs')
+  daemon = await startDesktopDaemon(process.env, pickFolder, { dev })
   if (closing || disconnected) await close()
-  else process.send({ type: 'ready', origin: daemon.origin, code: daemon.issueCode() }, error => { if (error) void close() })
+  else process.send({ type: 'ready', directory: daemon.directory, origin: daemon.origin, code: daemon.issueCode() }, error => { if (error) void close() })
 } catch (error) {
   if (process.connected) process.send({ type: 'failed', message: error instanceof Error ? error.message : 'Workspace could not start.' }, () => process.disconnect())
   process.exitCode = 1

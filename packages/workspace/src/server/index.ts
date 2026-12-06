@@ -23,7 +23,7 @@ async function canonicalDestination(path: string): Promise<string> {
   }
 }
 
-type WorkspaceOptions = { env?: NodeJS.ProcessEnv; args?: string[]; allowAccessToken?: boolean; pickFolder?: Parameters<typeof createApp>[0]['pickFolder']; persistSessions?: boolean }
+type WorkspaceOptions = { env?: NodeJS.ProcessEnv; args?: string[]; allowAccessToken?: boolean; pickFolder?: Parameters<typeof createApp>[0]['pickFolder']; persistSessions?: boolean; requireActiveTunnel?: boolean }
 
 export async function validateWorkspaceOptions(options: WorkspaceOptions) {
   const env = options.env ?? process.env
@@ -76,6 +76,7 @@ export async function startWorkspace(options: WorkspaceOptions = {}) {
     persistSessions: options.persistSessions ?? true,
     pickFolder: options.pickFolder,
     tunnel,
+    requireActiveTunnel: options.requireActiveTunnel,
     dev: args.includes('--dev'),
     tls,
   })

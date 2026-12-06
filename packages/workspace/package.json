@@ -9,7 +9,9 @@
   "packageManager": "pnpm@10.0.0",
   "scripts": {
     "postinstall": "node scripts/prepare-pty.mjs",
-    "dev": "tsx src/server/index.ts --dev",
+    "dev": "pnpm run dev:web",
+    "dev:web": "tsx src/server/index.ts --dev",
+    "dev:macos": "npm --prefix native/desktop run dev:macos",
     "build": "vite build --configLoader runner && tsc -p tsconfig.server.json",
     "start": "node scripts/cli.mjs serve",
     "tc": "tsc --noEmit",

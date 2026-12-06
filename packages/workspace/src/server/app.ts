@@ -47,6 +47,7 @@ export async function createApp(options: {
   token?: string
   persistSessions?: boolean
   tunnel?: TunnelConfig
+  requireActiveTunnel?: boolean
   dev?: boolean
   tls?: { key: Buffer; cert: Buffer }
   model?: LanguageModel
@@ -67,6 +68,7 @@ export async function createApp(options: {
   await app.register(websocket, { options: { maxPayload: 250_000 } })
   const auth = await authentication(app, options.token, options.tunnel?.origin,
     options.persistSessions ? join(options.directory, 'browser-sessions.json') : undefined)
+  cloudflareRoutes(app, options.tunnel, options.requireActiveTunnel)
   transcriptionRoutes(app, () => {
     const provider = service.store.get().providers.find(item => item.id === 'openai')
     return provider ? service.vault.decrypt(provider.encryptedKey) : process.env.OPENAI_API_KEY
@@ -77,7 +79,6 @@ export async function createApp(options: {
   app.get('/api/runtime', async () => service.adapter.describe())
   await notificationRoutes(app, service)
   pwaRoutes(app)
-  cloudflareRoutes(app, options.tunnel)
   chatgptRoutes(app, service)
   copilotRoutes(app, service)
   gitActionRoutes(app, service)
