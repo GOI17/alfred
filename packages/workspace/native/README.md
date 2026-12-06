@@ -54,7 +54,9 @@ Los archivos, Git, terminal y modelos se ejecutan en el Mac con sus permisos y c
 
 - **Android:** instala el APK de depuración de un build confiable en un emulador o dispositivo de prueba: `adb install -r app-debug.apk`.
 - **Simulador de iOS:** descomprime el ZIP, arranca un simulador de iPhone en Xcode y ejecuta `xcrun simctl install booted App.app` y `xcrun simctl launch booted org.alfredlabs.workspace.mobile`. El binario del simulador no se instala en un iPhone.
-- **iPhone:** con Xcode y el dispositivo conectado, sincroniza los recursos como se indica abajo. Abre `mobile/ios/App/App.xcodeproj`, selecciona tu equipo en **Signing & Capabilities** y ejecuta el esquema **App** en el teléfono. No se distribuye un IPA firmado en esta vista previa.
+- **iPhone desde GitHub Actions:** los cambios relevantes en `workspace-native-mvp` ejecutan el trabajo de iOS de **Workspace app previews**. Abre **Actions → Workspace app previews → Artifacts**, descarga `workspace-ios-device-unsigned` con tu sesión de GitHub iniciada y extrae `Alfred-Workspace-iPhone-unsigned.ipa`. En un iPhone con [SideStore configurado](https://docs.sidestore.io/docs/installation/install), importa ese archivo desde **My Apps → +** para firmar e instalar con una cuenta gratuita de Apple. La firma de desarrollo caduca a los 7 días y SideStore puede renovarla.
+- **Modo conectado en el IPA:** para los builds de la rama, define `ALFRED_MOBILE_WORKSPACE_ORIGIN` y `ALFRED_MOBILE_ACCESS_ORIGIN` como variables de GitHub Actions del repositorio. Usa los orígenes HTTPS del paso de conexión móvil, que quedan incluidos en el binario. Sin esas variables, se compila el prototipo local. Las ejecuciones manuales siguen usando los inputs `workspace_origin` y `access_origin`.
+- **iPhone desde Xcode:** sincroniza los recursos y abre `mobile/ios/App/App.xcodeproj` con el dispositivo conectado. Selecciona tu equipo en **Signing & Capabilities** y ejecuta el esquema **App** en el teléfono.
 
 ## Variante móvil local del prototipo
 

@@ -9,6 +9,13 @@ on:
       access_origin:
         description: 'Optional HTTPS Cloudflare Access team origin (no path)'
         type: string
+  push:
+    branches:
+      - workspace-native-mvp
+    paths:
+      - 'packages/workspace/**'
+      - 'packaging/runtime/package*.json'
+      - '.github/workflows/workspace-apps.yml'
   pull_request:
     paths:
       - 'packages/workspace/**'
@@ -21,6 +28,7 @@ permissions:
 
 jobs:
   desktop:
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -99,6 +107,7 @@ jobs:
             packages/workspace/native/desktop/out/*.exe
 
   mobile-web:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -123,6 +132,7 @@ jobs:
       - run: npm run test:e2e
 
   android:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -159,7 +169,7 @@ jobs:
           if-no-files-found: error
 
   ios:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     defaults:
       run:
@@ -180,8 +190,24 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run sync -- ios
         env:
-          ALFRED_MOBILE_WORKSPACE_ORIGIN: ${{ inputs.workspace_origin }}
-          ALFRED_MOBILE_ACCESS_ORIGIN: ${{ inputs.access_origin }}
+          ALFRED_MOBILE_WORKSPACE_ORIGIN: ${{ inputs.workspace_origin || (github.event_name == 'push' && vars.ALFRED_MOBILE_WORKSPACE_ORIGIN) || '' }}
+          ALFRED_MOBILE_ACCESS_ORIGIN: ${{ inputs.access_origin || (github.event_name == 'push' && vars.ALFRED_MOBILE_ACCESS_ORIGIN) || '' }}
+      - name: Package an unsigned IPA for iPhone
+        run: |
+          xcodebuild -scmProvider system -project ios/App/App.xcodeproj -scheme App \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/workspace-ios" CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/workspace-ios/Build/Products/Release-iphoneos/App.app"
+          test -x "$app/App"
+          staging=$(mktemp -d "$RUNNER_TEMP/workspace-ios-ipa.XXXXXX")
+          mkdir "$staging/Payload"
+          cp -R "$app" "$staging/Payload/"
+          (cd "$staging" && zip -q -r -y "$RUNNER_TEMP/Alfred-Workspace-iPhone-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-ios-device-unsigned
+          path: ${{ runner.temp }}/Alfred-Workspace-iPhone-unsigned.ipa
+          if-no-files-found: error
       - name: Build an iOS Simulator app (no provisioning needed)
         run: |
           xcodebuild -scmProvider system -project ios/App/App.xcodeproj -scheme App \
